@@ -64,15 +64,17 @@ Panel {
 
     PanelKeyCatcher {
       id: keyCatcher
-      onEscapePressed: root.close()
-    }
-
-    Flickable {
-      id: scrollArea
       anchors.fill: parent
-      contentWidth: width
-      contentHeight: contentColumn.implicitHeight
-      clip: true
+      onCloseRequested: root.close()
+
+      Flickable {
+        id: scrollArea
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: contentColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
 
       ScrollBar.vertical: ScrollBar {
         policy: scrollArea.contentHeight > scrollArea.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
@@ -125,7 +127,7 @@ Panel {
             width: parent.width
             height: Style.space(8)
             radius: Style.cornerRadius
-            color: Style.alpha(root.foreground, 0.12)
+            color: Util.alpha(root.foreground, 0.12)
 
             Rectangle {
               width: parent.width * (root.healthData.mem ? (root.healthData.mem.used_pct / 100.0) : 0)
@@ -139,16 +141,20 @@ Panel {
             }
           }
 
-          Row {
+          Item {
             width: parent.width
+            implicitHeight: usedText.implicitHeight
+
             Text {
+              id: usedText
+              anchors.left: parent.left
               text: "Used: " + (root.healthData.mem ? Model.formatBytes(root.healthData.mem.used_kb) + " (" + root.healthData.mem.used_pct + "%)" : "0 B")
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               font.bold: true
             }
-            Item { width: 1; height: 1; Layout.fillWidth: true }
+
             Text {
               anchors.right: parent.right
               text: "Available: " + (root.healthData.mem ? Model.formatBytes(root.healthData.mem.avail_kb) : "0 B")
@@ -200,7 +206,7 @@ Panel {
               width: parent.width
               implicitHeight: alertRow.implicitHeight + Style.spacing.md
               radius: Style.cornerRadius
-              color: Style.alpha(Color.urgent, 0.12)
+              color: Util.alpha(Color.urgent, 0.12)
               border.color: Color.urgent
               border.width: 1
 
@@ -217,7 +223,7 @@ Panel {
                   text: "󰀦"
                   color: Color.urgent
                   font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodyLarge
+                  font.pixelSize: Style.font.title
                   anchors.verticalCenter: parent.verticalCenter
                 }
 
@@ -306,7 +312,7 @@ Panel {
                   text: modelData.icon
                   color: Color.accent
                   font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodyLarge
+                  font.pixelSize: Style.font.title
                   anchors.verticalCenter: parent.verticalCenter
                   width: Style.space(24)
                 }
@@ -460,4 +466,5 @@ Panel {
       }
     }
   }
+}
 }

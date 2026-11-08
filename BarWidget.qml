@@ -26,18 +26,20 @@ BarWidget {
 
   readonly property int refreshSec: Math.max(3, Number(root.setting("refreshSec", 5)) || 5)
 
-  readonly property var mirroredProperties: ["bar", "settings", "healthData", "statsError", "actionMessage", "opened"]
+  readonly property var mirroredProperties: ["bar", "settings", "healthData", "statsError", "actionMessage"]
 
   function injectPanel() {
-    if (!panelLoader.item) return
     var target = panelLoader.item
+    if (!target) return
+    if ("anchorItem" in target) target.anchorItem = button
+    if ("hostWidget" in target) target.hostWidget = root
     for (var i = 0; i < root.mirroredProperties.length; i++) {
       var k = root.mirroredProperties[i]
       if (k in target && k in root) target[k] = root[k]
     }
-    target.hostWidget = root
-    target.anchorItem = root
   }
+
+  onBarChanged: root.injectPanel()
 
   function refresh() {
     if (statsProc.running) return
@@ -55,6 +57,7 @@ BarWidget {
   function open() {
     root.injectPanel()
     if (panelLoader.item) panelLoader.item.open()
+    root.refresh()
   }
 
   function close() {
@@ -62,8 +65,8 @@ BarWidget {
   }
 
   function toggle() {
-    root.injectPanel()
-    if (panelLoader.item) panelLoader.item.toggle()
+    if (root.opened) root.close()
+    else root.open()
   }
 
   Timer {
@@ -110,15 +113,6 @@ BarWidget {
       root.injectPanel()
       root.refresh()
     }
-  }
-
-  IpcHandler {
-    target: "leandro.task-health"
-    function refresh(): void { root.refresh() }
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function toggle(): void { root.toggle() }
-    function kill(pid: int): void { root.killPid(pid) }
   }
 
   WidgetButton {
