@@ -13,17 +13,15 @@ Panel {
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
 
-  property var healthData: ({
-    mem: { total_kb: 0, avail_kb: 0, free_kb: 0, cached_kb: 0, used_kb: 0, used_pct: 0 },
-    zram: { data_kb: 0, compr_kb: 0, ratio: 1.0 },
-    categories: [],
-    alerts: [],
-    topProcs: []
-  })
+  property var mem: ({ total_kb: 0, avail_kb: 0, free_kb: 0, cached_kb: 0, used_kb: 0, used_pct: 0 })
+  property var zram: ({ data_kb: 0, compr_kb: 0, ratio: 1.0 })
+  property var categories: []
+  property var alerts: []
+  property var topProcs: []
   property string statsError: ""
   property string actionMessage: ""
 
-  readonly property int alertCount: (root.healthData && root.healthData.alerts) ? root.healthData.alerts.length : 0
+  readonly property int alertCount: root.alerts ? root.alerts.length : 0
 
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
@@ -59,7 +57,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(440))
+    contentWidth: panel.fittedContentWidth(Style.space(420))
     contentHeight: panel.fittedContentHeight(contentColumn.implicitHeight, Style.space(680))
 
     PanelKeyCatcher {
@@ -76,395 +74,394 @@ Panel {
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
 
-      ScrollBar.vertical: ScrollBar {
-        policy: scrollArea.contentHeight > scrollArea.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
-      }
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-      Column {
-        id: contentColumn
-        width: parent.width - Style.spacing.panelPaddingX * 2
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Style.spacing.md
-        topPadding: Style.spacing.panelPaddingY
-        bottomPadding: Style.spacing.panelPaddingY
-
-        // HERO HEADER
-        PanelHero {
-          title: "TASK HEALTH"
-          meta: (root.healthData && root.healthData.mem)
-            ? (Model.formatBytes(root.healthData.mem.used_kb) + " Used · " + Model.formatBytes(root.healthData.mem.avail_kb) + " Free")
-            : "DIAGNOSTICS"
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-
-          iconComponent: Component {
-            Text {
-              text: root.alertCount > 0 ? "󰀦" : "󰘚"
-              color: root.alertCount > 0 ? Color.urgent : Color.accent
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.display
-            }
-          }
-
-          trailingControl: Component {
-            PanelActionButton {
-              iconText: "󰑐"
-              tooltipText: "Refresh now"
-              foreground: root.foreground
-              hoverColor: Color.accent
-              fontFamily: root.fontFamily
-              onClicked: root.refresh()
-            }
-          }
-        }
-
-        // MEMORY GAUGE BAR
         Column {
-          width: parent.width
-          spacing: Style.spacing.xs
+          id: contentColumn
+          width: scrollArea.width
+          spacing: Style.spacing.panelGap
 
-          Rectangle {
-            width: parent.width
-            height: Style.space(8)
-            radius: Style.cornerRadius
-            color: Util.alpha(root.foreground, 0.12)
+          // HERO HEADER
+          PanelHero {
+            title: "Task Health"
+            meta: (root.mem && root.mem.total_kb > 0)
+              ? (Model.formatBytes(root.mem.used_kb) + " Used · " + Model.formatBytes(root.mem.avail_kb) + " Free")
+              : "Diagnostics"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
 
-            Rectangle {
-              width: parent.width * (root.healthData.mem ? (root.healthData.mem.used_pct / 100.0) : 0)
-              height: parent.height
-              radius: parent.radius
-              color: (root.healthData.mem && root.healthData.mem.used_pct > 85) ? Color.urgent : Color.accent
+            iconComponent: Component {
+              Text {
+                text: root.alertCount > 0 ? "󰀦" : "󰘚"
+                color: root.alertCount > 0 ? Color.urgent : Color.accent
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.display
+              }
+            }
 
-              Behavior on width {
-                NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic }
+            trailingControl: Component {
+              PanelActionButton {
+                iconText: "󰑐"
+                tooltipText: "Refresh now"
+                foreground: root.foreground
+                hoverColor: Color.accent
+                fontFamily: root.fontFamily
+                onClicked: root.refresh()
               }
             }
           }
 
-          Item {
+          // MEMORY GAUGE BAR
+          Column {
             width: parent.width
-            implicitHeight: usedText.implicitHeight
+            spacing: Style.spacing.xs
 
-            Text {
-              id: usedText
-              anchors.left: parent.left
-              text: "Used: " + (root.healthData.mem ? Model.formatBytes(root.healthData.mem.used_kb) + " (" + root.healthData.mem.used_pct + "%)" : "0 B")
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              font.bold: true
+            Rectangle {
+              width: parent.width
+              height: Style.space(8)
+              radius: Style.cornerRadius
+              color: Util.alpha(root.foreground, 0.12)
+
+              Rectangle {
+                width: parent.width * (root.mem && root.mem.used_pct ? (root.mem.used_pct / 100.0) : 0)
+                height: parent.height
+                radius: parent.radius
+                color: (root.mem && root.mem.used_pct > 85) ? Color.urgent : Color.accent
+
+                Behavior on width {
+                  NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic }
+                }
+              }
+            }
+
+            Item {
+              width: parent.width
+              implicitHeight: usedText.implicitHeight
+
+              Text {
+                id: usedText
+                anchors.left: parent.left
+                text: "Used: " + (root.mem ? (Model.formatBytes(root.mem.used_kb) + " (" + root.mem.used_pct + "%)") : "0 B")
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+
+              Text {
+                anchors.right: parent.right
+                text: "Available: " + (root.mem ? Model.formatBytes(root.mem.avail_kb) : "0 B")
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
             }
 
             Text {
-              anchors.right: parent.right
-              text: "Available: " + (root.healthData.mem ? Model.formatBytes(root.healthData.mem.avail_kb) : "0 B")
-              color: root.dim
+              visible: root.zram && root.zram.data_kb > 0
+              text: "zRAM Swap: " + Model.formatBytes(root.zram.data_kb) + " compressed to " + Model.formatBytes(root.zram.compr_kb) + " (~" + root.zram.ratio + "x ratio)"
+              color: root.faint
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
-              font.bold: true
             }
           }
 
+          // ACTION MESSAGE BANNER
           Text {
-            visible: root.healthData.zram && root.healthData.zram.data_kb > 0
-            text: "zRAM Swap: " + Model.formatBytes(root.healthData.zram.data_kb) + " compressed to " + Model.formatBytes(root.healthData.zram.compr_kb) + " (~" + root.healthData.zram.ratio + "x ratio)"
-            color: root.faint
+            visible: root.actionMessage !== ""
+            text: root.actionMessage
+            color: Color.accent
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
+            font.bold: true
           }
-        }
 
-        // STATUS OR ACTION MESSAGE BANNER
-        Text {
-          visible: root.actionMessage !== ""
-          text: root.actionMessage
-          color: Color.accent
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: true
-        }
+          // ACTIVE ANOMALY ALERTS
+          Column {
+            visible: root.alertCount > 0
+            width: parent.width
+            spacing: Style.spacing.sm
 
-        // ACTIVE ANOMALY ALERTS
-        Column {
-          visible: root.alertCount > 0
-          width: parent.width
-          spacing: Style.spacing.sm
+            PanelSeparator { foreground: root.foreground }
 
+            PanelSectionHeader {
+              text: "ACTIVE ALERTS (" + root.alertCount + ")"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Repeater {
+              model: root.alerts
+
+              delegate: Rectangle {
+                id: alertCard
+                required property var modelData
+                width: parent.width
+                implicitHeight: alertRow.implicitHeight + Style.spacing.md
+                radius: Style.cornerRadius
+                color: Util.alpha(Color.urgent, 0.12)
+                border.color: Color.urgent
+                border.width: 1
+
+                Row {
+                  id: alertRow
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.spacing.rowPaddingX
+                  anchors.rightMargin: Style.spacing.rowPaddingX
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.spacing.sm
+
+                  Text {
+                    text: "󰀦"
+                    color: Color.urgent
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.title
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+
+                  Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: alertRow.width - Style.space(90)
+                    spacing: Style.spacing.xxs
+
+                    Text {
+                      text: alertCard.modelData.title
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                      elide: Text.ElideRight
+                      width: parent.width
+                    }
+
+                    Text {
+                      text: alertCard.modelData.detail
+                      color: root.faint
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                      width: parent.width
+                    }
+                  }
+
+                  PanelActionButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconText: "󰆴"
+                    tooltipText: "Kill PID " + alertCard.modelData.pid
+                    foreground: Color.urgent
+                    hoverColor: Color.urgent
+                    fontFamily: root.fontFamily
+                    onClicked: root.killPid(alertCard.modelData.pid)
+                  }
+                }
+              }
+            }
+          }
+
+          // CATEGORIZED MEMORY
           PanelSeparator { foreground: root.foreground }
 
           PanelSectionHeader {
-            text: "ACTIVE ALERTS (" + root.alertCount + ")"
+            text: "CATEGORIZED MEMORY"
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
 
-          Repeater {
-            model: root.healthData.alerts
+          Column {
+            width: parent.width
+            spacing: Style.spacing.xs
 
-            delegate: Rectangle {
-              required property var modelData
-              width: parent.width
-              implicitHeight: alertRow.implicitHeight + Style.spacing.md
-              radius: Style.cornerRadius
-              color: Util.alpha(Color.urgent, 0.12)
-              border.color: Color.urgent
-              border.width: 1
+            Repeater {
+              model: root.categories
 
-              Row {
-                id: alertRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: Style.spacing.rowPaddingX
-                anchors.rightMargin: Style.spacing.rowPaddingX
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.spacing.sm
+              delegate: CursorSurface {
+                id: catSurface
+                required property var modelData
+                width: parent ? parent.width : 0
+                implicitHeight: catRow.implicitHeight + Style.spacing.md
+                radius: Style.cornerRadius
+                hasCursor: catMouse.containsMouse
+                foreground: root.foreground
+                accent: Color.accent
 
-                Text {
-                  text: "󰀦"
-                  color: Color.urgent
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.title
-                  anchors.verticalCenter: parent.verticalCenter
+                MouseArea {
+                  id: catMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
                 }
 
-                Column {
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: parent.width - Style.space(90)
-                  spacing: Style.spacing.xxs
-
-                  Text {
-                    text: modelData.title
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    font.bold: true
-                    elide: Text.ElideRight
-                    width: parent.width
-                  }
-
-                  Text {
-                    text: modelData.detail
-                    color: root.faint
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                    elide: Text.ElideRight
-                    width: parent.width
-                  }
-                }
-
-                PanelActionButton {
-                  anchors.verticalCenter: parent.verticalCenter
-                  iconText: "󰆴"
-                  tooltipText: "Kill PID " + modelData.pid
-                  foreground: Color.urgent
-                  hoverColor: Color.urgent
-                  fontFamily: root.fontFamily
-                  onClicked: root.killPid(modelData.pid)
-                }
-              }
-            }
-          }
-        }
-
-        // CATEGORIZED MEMORY
-        PanelSeparator { foreground: root.foreground }
-
-        PanelSectionHeader {
-          text: "CATEGORIZED MEMORY"
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-        }
-
-        Column {
-          width: parent.width
-          spacing: Style.spacing.xs
-
-          Repeater {
-            model: root.healthData.categories
-
-            delegate: CursorSurface {
-              id: catSurface
-              required property var modelData
-              width: parent.width
-              implicitHeight: catRow.implicitHeight + Style.spacing.md
-              radius: Style.cornerRadius
-              hasCursor: catMouse.containsMouse
-              foreground: root.foreground
-              accent: Color.accent
-
-              MouseArea {
-                id: catMouse
-                anchors.fill: parent
-                hoverEnabled: true
-              }
-
-              Item {
-                id: catRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: Style.spacing.rowPaddingX
-                anchors.rightMargin: Style.spacing.rowPaddingX
-                anchors.verticalCenter: parent.verticalCenter
-                implicitHeight: catLabels.implicitHeight
-
-                Text {
-                  id: catIcon
-                  text: modelData.icon
-                  color: Color.accent
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.title
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: Style.space(24)
-                }
-
-                Column {
-                  id: catLabels
-                  anchors.left: catIcon.right
-                  anchors.leftMargin: Style.spacing.xs
-                  anchors.right: catMem.left
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.spacing.xxs
-
-                  Text {
-                    text: modelData.name
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    font.bold: true
-                  }
-
-                  Text {
-                    text: modelData.procs + " processes"
-                    color: root.faint
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                  }
-                }
-
-                Text {
-                  id: catMem
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: Model.formatBytes(modelData.rss_kb)
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  font.bold: true
-                }
-              }
-            }
-          }
-        }
-
-        // TOP 5 PROCESSES
-        PanelSeparator { foreground: root.foreground }
-
-        PanelSectionHeader {
-          text: "TOP 5 PROCESSES (RSS)"
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-        }
-
-        Column {
-          width: parent.width
-          spacing: Style.spacing.xs
-
-          Repeater {
-            model: root.healthData.topProcs
-
-            delegate: CursorSurface {
-              id: procSurface
-              required property var modelData
-              width: parent.width
-              implicitHeight: procRow.implicitHeight + Style.spacing.md
-              radius: Style.cornerRadius
-              hasCursor: procMouse.containsMouse
-              foreground: root.foreground
-              accent: Color.accent
-
-              MouseArea {
-                id: procMouse
-                anchors.fill: parent
-                hoverEnabled: true
-              }
-
-              Item {
-                id: procRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: Style.spacing.rowPaddingX
-                anchors.rightMargin: Style.spacing.rowPaddingX
-                anchors.verticalCenter: parent.verticalCenter
-                implicitHeight: procLabels.implicitHeight
-
-                Column {
-                  id: procLabels
+                Item {
+                  id: catRow
                   anchors.left: parent.left
-                  anchors.right: procActions.left
-                  anchors.rightMargin: Style.spacing.sm
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.spacing.xxs
-
-                  Text {
-                    text: modelData.comm + " (PID " + modelData.pid + ")"
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    font.bold: true
-                    elide: Text.ElideRight
-                    width: parent.width
-                  }
-
-                  Text {
-                    text: "CPU " + modelData.cpu + "% · " + modelData.cmd
-                    color: root.faint
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                    elide: Text.ElideRight
-                    width: parent.width
-                  }
-                }
-
-                Row {
-                  id: procActions
                   anchors.right: parent.right
+                  anchors.leftMargin: Style.spacing.rowPaddingX
+                  anchors.rightMargin: Style.spacing.rowPaddingX
                   anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.spacing.xs
+                  implicitHeight: catLabels.implicitHeight
 
                   Text {
-                    text: Model.formatBytes(modelData.rss_kb)
+                    id: catIcon
+                    text: catSurface.modelData.icon
+                    color: Color.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.title
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Style.space(24)
+                  }
+
+                  Column {
+                    id: catLabels
+                    anchors.left: catIcon.right
+                    anchors.leftMargin: Style.spacing.xs
+                    anchors.right: catMem.left
+                    anchors.rightMargin: Style.spacing.sm
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.spacing.xxs
+
+                    Text {
+                      text: catSurface.modelData.name
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                      elide: Text.ElideRight
+                      width: parent.width
+                    }
+
+                    Text {
+                      text: catSurface.modelData.procs + " processes"
+                      color: root.faint
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+
+                  Text {
+                    id: catMem
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Model.formatBytes(catSurface.modelData.rss_kb)
                     color: root.foreground
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                     font.bold: true
-                    anchors.verticalCenter: parent.verticalCenter
-                  }
-
-                  PanelActionButton {
-                    iconText: "󰆴"
-                    tooltipText: "Kill PID " + modelData.pid
-                    foreground: root.dim
-                    hoverColor: Color.urgent
-                    fontFamily: root.fontFamily
-                    onClicked: root.killPid(modelData.pid)
                   }
                 }
               }
             }
           }
-        }
 
-        // FOOTER HINT
-        Text {
-          text: "Click alert to terminate · Esc to close"
-          color: root.faint
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          width: parent.width
-          horizontalAlignment: Text.AlignHCenter
+          // TOP 5 PROCESSES
+          PanelSeparator { foreground: root.foreground }
+
+          PanelSectionHeader {
+            text: "TOP 5 PROCESSES (RSS)"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Column {
+            width: parent.width
+            spacing: Style.spacing.xs
+
+            Repeater {
+              model: root.topProcs
+
+              delegate: CursorSurface {
+                id: procSurface
+                required property var modelData
+                width: parent ? parent.width : 0
+                implicitHeight: procRow.implicitHeight + Style.spacing.md
+                radius: Style.cornerRadius
+                hasCursor: procMouse.containsMouse
+                foreground: root.foreground
+                accent: Color.accent
+
+                MouseArea {
+                  id: procMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                }
+
+                Item {
+                  id: procRow
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: Style.spacing.rowPaddingX
+                  anchors.rightMargin: Style.spacing.rowPaddingX
+                  anchors.verticalCenter: parent.verticalCenter
+                  implicitHeight: procLabels.implicitHeight
+
+                  Column {
+                    id: procLabels
+                    anchors.left: parent.left
+                    anchors.right: procActions.left
+                    anchors.rightMargin: Style.spacing.sm
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.spacing.xxs
+
+                    Text {
+                      text: procSurface.modelData.comm + " (PID " + procSurface.modelData.pid + ")"
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                      elide: Text.ElideRight
+                      width: parent.width
+                    }
+
+                    Text {
+                      text: "CPU " + procSurface.modelData.cpu + "% · " + procSurface.modelData.cmd
+                      color: root.faint
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                      width: parent.width
+                    }
+                  }
+
+                  Row {
+                    id: procActions
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.spacing.xs
+
+                    Text {
+                      text: Model.formatBytes(procSurface.modelData.rss_kb)
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    PanelActionButton {
+                      iconText: "󰆴"
+                      tooltipText: "Kill PID " + procSurface.modelData.pid
+                      foreground: root.dim
+                      hoverColor: Color.urgent
+                      fontFamily: root.fontFamily
+                      onClicked: root.killPid(procSurface.modelData.pid)
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // FOOTER HINT
+          Text {
+            text: "Click alert to terminate · Esc to close"
+            color: root.faint
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+          }
         }
       }
     }
   }
-}
 }

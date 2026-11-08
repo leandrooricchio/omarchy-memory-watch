@@ -11,22 +11,22 @@ BarWidget {
 
   readonly property string ctlPath: String(Qt.resolvedUrl("bin/task-health-ctl")).replace(/^file:\/\//, "")
 
-  property var healthData: ({
-    mem: { total_kb: 0, avail_kb: 0, free_kb: 0, cached_kb: 0, used_kb: 0, used_pct: 0 },
-    zram: { data_kb: 0, compr_kb: 0, ratio: 1.0 },
-    categories: [],
-    alerts: [],
-    topProcs: []
-  })
+  property var mem: ({ total_kb: 0, avail_kb: 0, free_kb: 0, cached_kb: 0, used_kb: 0, used_pct: 0 })
+  property var zram: ({ data_kb: 0, compr_kb: 0, ratio: 1.0 })
+  property var categories: []
+  property var alerts: []
+  property var topProcs: []
   property string statsError: ""
   property string actionMessage: ""
 
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
-  readonly property int alertCount: (root.healthData && root.healthData.alerts) ? root.healthData.alerts.length : 0
+  readonly property int alertCount: root.alerts ? root.alerts.length : 0
 
   readonly property int refreshSec: Math.max(3, Number(root.setting("refreshSec", 5)) || 5)
 
-  readonly property var mirroredProperties: ["bar", "settings", "healthData", "statsError", "actionMessage"]
+  readonly property var mirroredProperties: [
+    "bar", "settings", "mem", "zram", "categories", "alerts", "topProcs", "statsError", "actionMessage"
+  ]
 
   function injectPanel() {
     var target = panelLoader.item
@@ -85,7 +85,12 @@ BarWidget {
     onExited: function(code) {
       if (code === 0 && statsProc.outText) {
         try {
-          root.healthData = JSON.parse(statsProc.outText)
+          var data = JSON.parse(statsProc.outText)
+          root.mem = data.mem || {}
+          root.zram = data.zram || {}
+          root.categories = data.categories || []
+          root.alerts = data.alerts || []
+          root.topProcs = data.topProcs || []
           root.statsError = ""
         } catch (e) {
           root.statsError = "Parse error"
@@ -119,13 +124,13 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: (root.alertCount > 0 ? "󰀦 " : "󰘚 ") + (root.healthData && root.healthData.mem ? Model.formatBytes(root.healthData.mem.used_kb) : "RAM")
+    text: (root.alertCount > 0 ? "󰀦 " : "󰘚 ") + (root.mem && root.mem.used_kb ? Model.formatBytes(root.mem.used_kb) : "RAM")
     fontSize: Style.font.bodySmall
     active: root.alertCount > 0
     dimmed: false
     tooltipText: root.alertCount > 0
       ? (root.alertCount + " process alert" + (root.alertCount === 1 ? "" : "s") + " detected! Click to view.")
-      : ("Memory: " + (root.healthData && root.healthData.mem ? (Model.formatBytes(root.healthData.mem.used_kb) + " / " + Model.formatBytes(root.healthData.mem.total_kb) + " (" + root.healthData.mem.used_pct + "%)") : "Checking…"))
+      : ("Memory: " + (root.mem && root.mem.used_kb ? (Model.formatBytes(root.mem.used_kb) + " / " + Model.formatBytes(root.mem.total_kb) + " (" + root.mem.used_pct + "%)") : "Checking…"))
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
         root.refresh()
