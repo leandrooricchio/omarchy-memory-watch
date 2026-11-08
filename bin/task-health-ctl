@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+import sys
+import os
+import subprocess
+import json
+
+def get_meminfo():
+    mem = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    mem[parts[0].strip()] = int(parts[1].split()[0]) # KB
+    except Exception:
+        pass
+    total_kb = mem.get("MemTotal", 0)
+    avail_kb = mem.get("MemAvailable", 0)
+    free_kb = mem.get("MemFree", 0)
+    cached_kb = mem.get("Cached", 0) + mem.get("Buffers", 0)
+    used_kb = max(0, total_kb - avail_kb)
+    return {
+        "total_kb": total_kb,
+        "avail_kb": avail_kb,
+        "free_kb": free_kb,
+        "cached_kb": cached_kb,
+        "used_kb": used_kb,
+        "used_pct": round((used_kb / total_kb * 100) if total_kb > 0 else 0, 1)
+    }
+
+def get_zram_info():
+    data_kb = 0
+    compr_kb = 0
+    try:
+        with open("/sys/block/zram0/mm_stat") as f:
+            parts = f.read().split()
+            data_kb = int(parts[0]) // 1024
+            compr_kb = int(parts[1]) // 1024
+    except Exception:
+        pass
+    ratio = round((data_kb / compr_kb), 1) if compr_kb > 0 else 1.0
+    return {
+        "data_kb": data_kb,
+        "compr_kb": compr_kb,
+        "ratio": ratio
+    }
+
+def cmd_stats():
+    mem = get_meminfo()
+    zram = get_zram_info()
+
+    # Get processes via ps
+    try:
+        out = subprocess.check_output(
+            ["ps", "-eo", "pid,%cpu,%mem,rss,time,comm,args", "--no-headers"],
+            stderr=subprocess.DEVNULL
+        ).decode("utf-8", errors="ignore")
+    except Exception:
+        out = ""
+
+    categories = {
+        "browsers": {"key": "browsers", "name": "Browsers (Chrome/Firefox)", "icon": "󰊯", "rss_kb": 0, "procs": 0},
+        "agents": {"key": "agents", "name": "AI & Agent CLIs", "icon": "󰚩", "rss_kb": 0, "procs": 0},
+        "dev": {"key": "dev", "name": "Dev Services & Runtimes", "icon": "󰡨", "rss_kb": 0, "procs": 0},
+        "desktop": {"key": "desktop", "name": "Desktop Shell & Daemons", "icon": "󰍹", "rss_kb": 0, "procs": 0},
+        "other": {"key": "other", "name": "System & Other Apps", "icon": "󰘚", "rss_kb": 0, "procs": 0}
+    }
+
+    all_procs = []
+    alerts = []
+
+    for line in out.splitlines():
+        parts = line.strip().split(None, 6)
+        if len(parts) < 7:
+            continue
+        try:
+            pid = int(parts[0])
+            cpu = float(parts[1])
+            mem_pct = float(parts[2])
+            rss = int(parts[3])
+            time_str = parts[4]
+            comm = parts[5]
+            args = parts[6]
+        except Exception:
+            continue
+
+        comm_lower = comm.lower()
+        args_lower = args.lower()
+
+        # Categorization
+        if any(b in comm_lower or b in args_lower for b in ["chrome", "chromium", "firefox", "brave", "edge"]):
+            cat = "browsers"
+        elif any(a in comm_lower for a in ["claude", "agy", "codex", "opencode", "antigravity"]):
+            cat = "agents"
+        elif any(d in comm_lower for d in ["dockerd", "containerd", "postgres", "redis", "node", "bun", "beam.smp", "mongod"]):
+            cat = "dev"
+        elif any(w in comm_lower for w in ["quickshell", "hyprland", "voxtype", "wireplumber", "pipewire", "waybar"]):
+            cat = "desktop"
+        else:
+            cat = "other"
+
+        categories[cat]["rss_kb"] += rss
+        categories[cat]["procs"] += 1
+
+        proc_info = {
+            "pid": pid,
+            "comm": comm,
+            "cmd": args[:60],
+            "cpu": cpu,
+            "rss_kb": rss,
+            "time": time_str,
+            "category": cat
+        }
+        all_procs.append(proc_info)
+
+        # Anomaly detection:
+        # 1. High CPU (>70% sustained, ignoring transient diagnostic tools)
+        if cpu >= 70.0 and pid != os.getpid() and comm_lower not in ["ps", "task-health-ctl", "python", "python3", "top"]:
+            alerts.append({
+                "type": "high-cpu",
+                "pid": pid,
+                "comm": comm,
+                "title": f"High CPU ({cpu}%): {comm}",
+                "detail": f"PID {pid} burning {cpu}% CPU (time {time_str})",
+                "cpu": cpu,
+                "rss_kb": rss
+            })
+        # 2. Huge single process memory (> 1.8 GB)
+        elif rss >= 1800 * 1024:
+            alerts.append({
+                "type": "high-ram",
+                "pid": pid,
+                "comm": comm,
+                "title": f"High RAM ({rss//1024} MB): {comm}",
+                "detail": f"PID {pid} consuming {rss//1024} MB of RAM",
+                "cpu": cpu,
+                "rss_kb": rss
+            })
+
+    # Sort processes by RSS to show top 5
+    all_procs.sort(key=lambda p: p["rss_kb"], reverse=True)
+    top_procs = all_procs[:5]
+
+    # Convert categories dict to list sorted by memory
+    cat_list = list(categories.values())
+    cat_list.sort(key=lambda c: c["rss_kb"], reverse=True)
+
+    result = {
+        "mem": mem,
+        "zram": zram,
+        "categories": cat_list,
+        "alerts": alerts,
+        "topProcs": top_procs
+    }
+    print(json.dumps(result))
+
+def cmd_kill(pid_str):
+    try:
+        pid = int(pid_str)
+        # Never allow killing PID 1 or self
+        if pid <= 1 or pid == os.getpid():
+            print("Error: Invalid PID", file=sys.stderr)
+            sys.exit(1)
+        os.kill(pid, 15) # SIGTERM
+        print(f"Terminated PID {pid}")
+    except Exception as e:
+        print(f"Failed to kill {pid_str}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "stats"
+    if cmd == "stats":
+        cmd_stats()
+    elif cmd == "kill":
+        if len(sys.argv) < 3:
+            print("Usage: task-health-ctl kill <pid>", file=sys.stderr)
+            sys.exit(1)
+        cmd_kill(sys.argv[2])
+    else:
+        print(f"Unknown command: {cmd}", file=sys.stderr)
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
