@@ -293,6 +293,27 @@ class TestStats(CtlTestCase):
         self.assertFalse(self.stats()["cpuReady"])
 
 
+class TestAlertOrder(CtlTestCase):
+    def test_alert_order_is_stable_when_cpu_fluctuates(self):
+        # Two equally hot processes: their order must not flip with noise.
+        self.fake.add(10, "older", 1, ticks=0, start=5)
+        self.fake.add(20, "newer", 1, ticks=0, start=50)
+        self.stats()
+        orders = []
+        t10 = t20 = 0
+        for i in range(6):
+            self.now += 10
+            t10 += int((9.9 if i % 2 else 10) * CLK)
+            t20 += int((10 if i % 2 else 9.9) * CLK)
+            self.fake.add(10, "older", 1, ticks=t10, start=5)
+            self.fake.add(20, "newer", 1, ticks=t20, start=50)
+            alerts = self.stats()["alerts"]
+            if len(alerts) == 2:
+                orders.append([a["pid"] for a in alerts])
+        self.assertTrue(orders)
+        self.assertTrue(all(o == [10, 20] for o in orders), orders)
+
+
 class TestKill(CtlTestCase):
     def kill(self, pid, start):
         with mock.patch.object(self.ctl.os, "kill") as k:

@@ -442,9 +442,10 @@ def cmd_stats(args):
 
     top = sorted(procs, key=lambda p: procs[p]["private_pages"], reverse=True)[:TOP_LIMIT]
 
-    # Hottest first, and the biggest memory holders after them.
-    alert_pids.sort(key=lambda a: (a[1] != "cpu", -(cpu.get(a[0]) or 0),
-                                   -procs[a[0]]["private_pages"]))
+    # A stable order: CPU alerts, then memory, each oldest process first.
+    # Sorting by the live CPU figure would swap two equally hot rows on every
+    # scan, moving the terminate button under the pointer.
+    alert_pids.sort(key=lambda a: (a[1] != "cpu", procs[a[0]]["starttime"], a[0]))
     alerts = []
     for pid, kind in alert_pids[:ALERT_LIMIT]:
         d = describe(pid)

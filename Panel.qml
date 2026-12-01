@@ -40,6 +40,7 @@ Panel {
   property int confirmPid: 0
   property string confirmStart: ""
   property string confirmName: ""
+  property string confirmCmd: ""
 
   function open() {
     root.controller.show()
@@ -65,6 +66,7 @@ Panel {
     root.confirmPid = proc.pid
     root.confirmStart = String(proc.starttime)
     root.confirmName = Model.plain(proc.comm, 40)
+    root.confirmCmd = Model.plain(proc.cmd, 70)
     root.confirmOpened = true
   }
 
@@ -73,6 +75,7 @@ Panel {
     root.confirmPid = 0
     root.confirmStart = ""
     root.confirmName = ""
+    root.confirmCmd = ""
   }
 
   function confirmKill() {
@@ -557,7 +560,11 @@ Panel {
       opened: root.confirmOpened
       // Starts on Cancel: a stray Enter must never be what ends a process.
       selectedIndex: 0
-      message: "Terminate " + root.confirmName + " (PID " + root.confirmPid + ")? It is sent SIGTERM and may lose unsaved work."
+      // Names the command too, so the dialog says exactly which process this
+      // is when two alerts look alike.
+      message: "Terminate " + root.confirmName + " (PID " + root.confirmPid + ")?\n"
+        + (root.confirmCmd !== "" ? root.confirmCmd + "\n" : "")
+        + "It is sent SIGTERM and may lose unsaved work."
       cancelText: "Cancel"
       confirmText: "Terminate"
       foreground: root.foreground
