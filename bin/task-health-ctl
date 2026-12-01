@@ -70,8 +70,10 @@ TOP_LIMIT = 8
 ALERT_LIMIT = 10
 CMD_LIMIT = 80
 COMM_LIMIT = 32
-# A process must stay above the CPU threshold for this long before it is
-# reported: one compile or page load is not an anomaly.
+# A process must stay above the CPU threshold on this many scans in a row,
+# spanning at least this long, before it is reported: one compile or page
+# load is not an anomaly.
+CPU_SUSTAIN_SAMPLES = 2
 CPU_SUSTAIN_SEC = 15.0
 # A previous scan older than this is too stale to average against.
 MAX_SAMPLE_GAP_SEC = 900.0
@@ -277,7 +279,7 @@ def state_dir():
 
 def load_state(directory):
     """Previous scan: first line is its monotonic time, then one line per
-    process: "pid starttime ticks high_since"."""
+    process: "pid starttime ticks high_since hot_samples"."""
     if not directory:
         return None
     text = read_text(os.path.join(directory, "prev"), 1 << 20)
@@ -291,10 +293,10 @@ def load_state(directory):
     procs = {}
     for line in lines[1:]:
         f = line.split()
-        if len(f) != 4:
+        if len(f) != 5:
             continue
         try:
-            procs[int(f[0])] = (int(f[1]), int(f[2]), float(f[3]))
+            procs[int(f[0])] = (int(f[1]), int(f[2]), float(f[3]), int(f[4]))
         except ValueError:
             continue
     return {"t": then, "p": procs}
@@ -308,7 +310,7 @@ def save_state(directory, then, records):
         tmp = os.path.join(directory, f".prev.{os.getpid()}")
         with open(tmp, "w") as f:
             f.write(repr(then) + "\n")
-            f.write("".join(f"{pid} {r[0]} {r[1]} {r[2]!r}\n" for pid, r in records.items()))
+            f.write("".join(f"{pid} {r[0]} {r[1]} {r[2]!r} {r[3]}\n" for pid, r in records.items()))
         os.replace(tmp, os.path.join(directory, "prev"))
     except OSError:
         pass
@@ -362,8 +364,8 @@ def compute_cpu(procs, prev, now, clk_tck):
         if delta < 0:
             continue
         cpu[pid] = round(delta / clk_tck / gap * 100.0, 1)
-        if rec[2]:
-            high_since[pid] = rec[2]
+        if rec[2] and rec[3] > 0:
+            high_since[pid] = (rec[2], rec[3])
     return cpu, high_since, then
 
 
@@ -407,17 +409,19 @@ def cmd_stats(args):
     for pid, info in procs.items():
         pct = cpu.get(pid)
         since = 0
+        hot = 0
         if pct is not None and pct >= cpu_alert:
             # The scan just finished averaged above the line over [then, now],
             # so the process has been hot since `then` at the latest.
-            since = high_since_prev.get(pid, then)
-            if now - since >= CPU_SUSTAIN_SEC:
+            since, hot = high_since_prev.get(pid, (then, 0))
+            hot += 1
+            if hot >= CPU_SUSTAIN_SAMPLES and now - since >= CPU_SUSTAIN_SEC:
                 alert_pids.append((pid, "cpu"))
-                new_state[pid] = (info["starttime"], info["ticks"], since)
+                new_state[pid] = (info["starttime"], info["ticks"], since, hot)
                 continue
         if info["private_pages"] * page_kb >= ram_alert_kb:
             alert_pids.append((pid, "ram"))
-        new_state[pid] = (info["starttime"], info["ticks"], since)
+        new_state[pid] = (info["starttime"], info["ticks"], since, hot)
     save_state(sdir, now, new_state)
 
     guarded = protected_pids(procs, os.getppid()) | {me}

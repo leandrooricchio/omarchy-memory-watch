@@ -213,11 +213,14 @@ class TestStats(CtlTestCase):
         self.fake.add(10, "spin", 1, ticks=ticks, start=5)
         self.assertEqual(self.stats()["alerts"], [])
 
-    def test_slow_cadence_alerts_on_one_long_hot_window(self):
+    def test_slow_cadence_needs_two_hot_windows(self):
         self.fake.add(10, "spin", 1, ticks=0, start=5)
         self.stats()
         self.now += 30
         self.fake.add(10, "spin", 1, ticks=30 * CLK, start=5)
+        self.assertEqual(self.stats()["alerts"], [])
+        self.now += 30
+        self.fake.add(10, "spin", 1, ticks=60 * CLK, start=5)
         alerts = self.stats()["alerts"]
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["type"], "high-cpu")
@@ -227,13 +230,15 @@ class TestStats(CtlTestCase):
         self.stats()
         self.now += 30
         self.fake.add(10, "spin", 1, ticks=15 * CLK, start=5)  # 50%
+        self.stats("--cpu-alert", "80")
+        self.now += 30
+        self.fake.add(10, "spin", 1, ticks=30 * CLK, start=5)
         self.assertEqual(self.stats("--cpu-alert", "80")["alerts"], [])
-        # Rewind and resample at a lower threshold.
-        self.fake.add(10, "spin", 1, ticks=0, start=5)
         self.now += 30
-        self.stats()
+        self.fake.add(10, "spin", 1, ticks=45 * CLK, start=5)
+        self.stats("--cpu-alert", "40")
         self.now += 30
-        self.fake.add(10, "spin", 1, ticks=15 * CLK, start=5)
+        self.fake.add(10, "spin", 1, ticks=60 * CLK, start=5)
         self.assertEqual(len(self.stats("--cpu-alert", "40")["alerts"]), 1)
 
     def test_ram_alert(self):
@@ -283,7 +288,7 @@ class TestStats(CtlTestCase):
     def test_corrupt_state_is_ignored(self):
         os.makedirs(self.state)
         with open(os.path.join(self.state, "prev"), "w") as f:
-            f.write("not a number\n1 2 3\n")
+            f.write("not a number\n1 2 3 4 5\n")
         self.fake.add(10, "a", 1)
         self.assertFalse(self.stats()["cpuReady"])
 

@@ -33,6 +33,7 @@ BarWidget {
   property bool actionOk: true
   property bool panelWanted: false
   property real lastScanAt: 0
+  property bool started: false
 
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property int alertCount: root.alerts ? root.alerts.length : 0
@@ -65,7 +66,10 @@ BarWidget {
     return root
   }
 
+  // Until the bar has registered this instance there is no telling which
+  // monitor leads, so nobody does; the startup timer gives it a moment.
   function isLeader() {
+    if (!root.bar || !root.started) return false
     return root.leaderWidget() === root
   }
 
@@ -107,9 +111,15 @@ BarWidget {
 
   function readMem() {
     var mem = Model.parseMeminfo(memFile.text())
+    if (mem.total_kb <= 0) return
+    root.receiveMem(mem, root.psi)
+    root.forEachSibling(function(w) { if (typeof w.receiveMem === "function") w.receiveMem(mem, root.psi) })
+  }
+
+  function readPsi() {
     var psi = Model.parsePsi(psiFile.text())
-    root.receiveMem(mem, psi)
-    root.forEachSibling(function(w) { if (typeof w.receiveMem === "function") w.receiveMem(mem, psi) })
+    root.receiveMem(root.mem, psi)
+    root.forEachSibling(function(w) { if (typeof w.receiveMem === "function") w.receiveMem(root.mem, psi) })
   }
 
   function finishScan(text) {
@@ -146,12 +156,14 @@ BarWidget {
     stallTimer.restart()
   }
 
+  function reloadReaders() {
+    psiFile.reload()
+    memFile.reload()
+  }
+
   function refresh() {
     var leader = root.leaderWidget()
-    if (leader === root) {
-      memFile.reload()
-      psiFile.reload()
-    }
+    if (typeof leader.reloadReaders === "function") leader.reloadReaders()
     leader.scan(true)
   }
 
@@ -206,6 +218,7 @@ BarWidget {
     id: psiFile
     path: "/proc/pressure/memory"
     printErrors: false
+    onLoaded: root.readPsi()
   }
 
   Timer {
@@ -214,17 +227,28 @@ BarWidget {
     repeat: true
     interval: root.refreshSec * 1000
     onTriggered: {
+      if (root.isLeader()) root.reloadReaders()
+    }
+  }
+
+  // First reading and scan, once the bar has had a moment to register every
+  // monitor's instance, so exactly one of them leads.
+  Timer {
+    id: startupTimer
+    interval: 2000
+    running: true
+    onTriggered: {
+      root.started = true
       if (!root.isLeader()) return
-      psiFile.reload()
-      memFile.reload()
+      root.reloadReaders()
+      root.scan(true)
     }
   }
 
   Timer {
     id: scanTimer
     repeat: true
-    triggeredOnStart: true
-    running: root.opened || root.scanIntervalSec > 0
+    running: root.started && (root.opened || root.scanIntervalSec > 0)
     interval: root.opened ? 3000 : Math.max(10, root.scanIntervalSec) * 1000
     onTriggered: {
       // Closed, only the leader keeps the slow cadence; an open panel on any
