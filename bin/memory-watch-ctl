@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -IS
-"""Task Health helper: one cheap pass over /proc, printed as one JSON line.
+"""Memory Watch helper: one cheap pass over /proc, printed as one JSON line.
 
-  task-health-ctl stats [--cpu-alert PCT] [--ram-alert-mb MB]
-  task-health-ctl kill <pid> <starttime>
+  memory-watch-ctl stats [--cpu-alert PCT] [--ram-alert-mb MB]
+  memory-watch-ctl kill <pid> <starttime>
 
 A health monitor must never be the thing that hurts the machine, so this
 helper is built to be cheap and to get out of the way:
@@ -14,10 +14,10 @@ helper is built to be cheap and to get out of the way:
   * It renices itself and volunteers to be the first thing the OOM killer
     takes.
   * CPU usage is a real delta between two scans, not ps's lifetime average.
-    The previous scan lives in $XDG_RUNTIME_DIR/task-health/prev (tmpfs, i.e.
+    The previous scan lives in $XDG_RUNTIME_DIR/memory-watch/prev (tmpfs, i.e.
     RAM, never disk).
 
-PROC_ROOT and TASK_HEALTH_STATE_DIR override the paths, for tests.
+PROC_ROOT and MEMORY_WATCH_STATE_DIR override the paths, for tests.
 """
 
 import os
@@ -270,11 +270,11 @@ def ancestors_of(pid, procs):
 
 
 def state_dir():
-    override = os.environ.get("TASK_HEALTH_STATE_DIR")
+    override = os.environ.get("MEMORY_WATCH_STATE_DIR")
     if override:
         return override
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    return os.path.join(runtime, "task-health") if runtime else None
+    return os.path.join(runtime, "memory-watch") if runtime else None
 
 
 def load_state(directory):
@@ -472,7 +472,7 @@ def fail(code, message, name="", pid=0):
 
 def cmd_kill(args):
     if len(args) < 2:
-        fail("usage", "usage: task-health-ctl kill <pid> <starttime>")
+        fail("usage", "usage: memory-watch-ctl kill <pid> <starttime>")
     try:
         pid = int(args[0])
         starttime = int(args[1])

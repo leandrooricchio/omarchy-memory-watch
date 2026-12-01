@@ -1,4 +1,4 @@
-# Task Health
+# Memory Watch
 
 **A health monitor that doesn't make the machine sick.** RAM and memory
 pressure in the bar, memory grouped by what is actually using it, and an
@@ -10,7 +10,7 @@ you a CPU graph. This one answers the question you have when the fans spin
 up or the desktop starts to stutter: *what is eating this machine, and is it
 actually in trouble?*
 
-![The Task Health popup, with memory by category and top processes](preview.png)
+![The Memory Watch popup, with memory by category and top processes](preview.png)
 
 ## What it gives you
 
@@ -28,7 +28,7 @@ actually in trouble?*
   Claude count as the agent.
 - **Private memory, so nothing is counted twice.** Adding up RSS counts
   every shared library once per process and makes a browser look several
-  times its real size. Task Health counts each process's private
+  times its real size. Memory Watch counts each process's private
   (anonymous) memory.
 - **Alerts that mean something.** CPU is measured between two scans, not as
   `ps`'s lifetime average. A process is flagged only after staying above the
@@ -45,7 +45,7 @@ actually in trouble?*
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/leandrooricchio/omarchy-task-health.git --enable
+omarchy plugin add https://github.com/leandrooricchio/omarchy-memory-watch.git --enable
 ```
 
 Click the memory icon in the bar to open the popup; right-click it to refresh.
@@ -54,10 +54,10 @@ In the popup, `r` refreshes and `Esc` closes.
 ### Removing it
 
 ```bash
-omarchy plugin remove io.github.leandrooricchio.task-health
+omarchy plugin remove io.github.leandrooricchio.memory-watch
 ```
 
-The only file it ever writes is the small `$XDG_RUNTIME_DIR/task-health/prev`
+The only file it ever writes is the small `$XDG_RUNTIME_DIR/memory-watch/prev`
 (a RAM-backed tmpfs that is cleared at logout), so there is nothing else to
 clean up.
 
@@ -111,7 +111,7 @@ has every key with the same placeholders.
 
 ## Privacy
 
-Everything stays on your machine. Task Health reads `/proc` and nothing
+Everything stays on your machine. Memory Watch reads `/proc` and nothing
 else: no network access and no privileges. Process names and command lines
 are shown as plain text, never rendered as markup.
 
@@ -129,7 +129,7 @@ python3 -m unittest discover -s tests
 omarchy plugin validate .
 ```
 
-`bin/task-health-ctl stats` prints the scan as JSON, and
+`bin/memory-watch-ctl stats` prints the scan as JSON, and
 `PROC_ROOT=/some/fake/proc` points it at a fake `/proc`, which is what the
 tests do.
 

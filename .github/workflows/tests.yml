@@ -30,7 +30,7 @@ jobs:
       # The plugin runs this file directly. A lost mode bit would break
       # every scan with a permission error and nothing else would notice.
       - name: Helper script is executable
-        run: test -x bin/task-health-ctl
+        run: test -x bin/memory-watch-ctl
 
       - name: Manifest is valid JSON
         run: node -e "JSON.parse(require('fs').readFileSync('manifest.json', 'utf8'))"

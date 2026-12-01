@@ -11,7 +11,7 @@ import "Model.js" as Model
 // rendered.
 Panel {
   id: root
-  moduleName: "io.github.leandrooricchio.task-health"
+  moduleName: "io.github.leandrooricchio.memory-watch"
 
   property var anchorItem: null
   property var hostWidget: null
@@ -137,7 +137,7 @@ Panel {
           spacing: Style.spacing.panelGap
 
           PanelHero {
-            title: "Task Health"
+            title: "Memory Watch"
             meta: (root.mem && root.mem.total_kb > 0)
               ? strings.t("panel.meta", "%1 used · %2 available").arg(Model.formatBytes(root.mem.used_kb, root.num)).arg(Model.formatBytes(root.mem.avail_kb, root.num))
               : strings.t("panel.reading", "Reading memory…")

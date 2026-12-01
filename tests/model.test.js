@@ -84,4 +84,4 @@ for (const key of Object.keys(en)) {
   assert.deepStrictEqual(holes(pt[key]).sort(), holes(en[key]).sort(), "placeholders differ for " + key)
 }
 
-console.log("All task-health Model.js tests passed")
+console.log("All memory-watch Model.js tests passed")

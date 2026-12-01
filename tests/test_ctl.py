@@ -1,4 +1,4 @@
-"""Tests for bin/task-health-ctl against a fake /proc.
+"""Tests for bin/memory-watch-ctl against a fake /proc.
 
 Run with: python3 -m unittest discover tests
 """
@@ -15,15 +15,15 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CTL = os.path.join(HERE, "..", "bin", "task-health-ctl")
+CTL = os.path.join(HERE, "..", "bin", "memory-watch-ctl")
 
 PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
 CLK = os.sysconf("SC_CLK_TCK")
 
 
 def load_ctl():
-    loader = importlib.machinery.SourceFileLoader("task_health_ctl", CTL)
-    spec = importlib.util.spec_from_loader("task_health_ctl", loader)
+    loader = importlib.machinery.SourceFileLoader("memory_watch_ctl", CTL)
+    spec = importlib.util.spec_from_loader("memory_watch_ctl", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -57,13 +57,13 @@ class FakeProc:
 
 class CtlTestCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="task-health-test-")
+        self.tmp = tempfile.mkdtemp(prefix="memory-watch-test-")
         self.proc_root = os.path.join(self.tmp, "proc")
         self.state = os.path.join(self.tmp, "state")
         os.makedirs(self.proc_root)
         self.env = mock.patch.dict(os.environ, {
             "PROC_ROOT": self.proc_root,
-            "TASK_HEALTH_STATE_DIR": self.state,
+            "MEMORY_WATCH_STATE_DIR": self.state,
         })
         self.env.start()
         self.ctl = load_ctl()
@@ -94,7 +94,7 @@ class CtlTestCase(unittest.TestCase):
         code = 0
         with mock.patch.object(self.ctl.sys, "stdout", fake_stdout):
             try:
-                self.ctl.main(["task-health-ctl"] + list(args))
+                self.ctl.main(["memory-watch-ctl"] + list(args))
             except SystemExit as e:
                 code = e.code
         return code, json.loads(buf.getvalue().decode())
@@ -379,7 +379,7 @@ class TestRealProc(unittest.TestCase):
     def test_runs_and_prints_valid_json(self):
         import subprocess
         with tempfile.TemporaryDirectory() as state:
-            env = dict(os.environ, TASK_HEALTH_STATE_DIR=state)
+            env = dict(os.environ, MEMORY_WATCH_STATE_DIR=state)
             env.pop("PROC_ROOT", None)
             out = subprocess.run([CTL, "stats"], capture_output=True, env=env, timeout=30, check=True)
         data = json.loads(out.stdout)

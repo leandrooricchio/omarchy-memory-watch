@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0 - 2026-12-01
+
+- Renamed from Task Health to **Memory Watch**. The plugin id is now
+  `io.github.leandrooricchio.memory-watch`, the repository
+  `leandrooricchio/omarchy-memory-watch`, and the helper
+  `bin/memory-watch-ctl`. If you installed an earlier version, remove
+  `io.github.leandrooricchio.task-health` and add the plugin again; its
+  settings start from the defaults.
+
 ## 1.1.0 - 2026-12-01
 
 - Translated: English and Brazilian Portuguese, following Setup > Language

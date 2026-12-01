@@ -5,7 +5,7 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
-// Task Health bar widget.
+// Memory Watch bar widget.
 //
 // Cost is the whole point of this file. The bar label is fed by reading
 // /proc/meminfo and /proc/pressure/memory directly (no process is spawned).
@@ -16,7 +16,7 @@ import "Model.js" as Model
 // siblings; extra monitors cost nothing extra.
 BarWidget {
   id: root
-  moduleName: "io.github.leandrooricchio.task-health"
+  moduleName: "io.github.leandrooricchio.memory-watch"
 
   // The plugin's own catalogs (i18n/<language>.json), following Setup >
   // Language live. `fmt.num` gives Model.js the language's number format.
@@ -25,7 +25,7 @@ BarWidget {
     num: function(value, decimals) { return I18n.formatNumber(value, decimals) }
   })
 
-  readonly property string ctlPath: String(Qt.resolvedUrl("bin/task-health-ctl")).replace(/^file:\/\//, "")
+  readonly property string ctlPath: String(Qt.resolvedUrl("bin/memory-watch-ctl")).replace(/^file:\/\//, "")
 
   property var mem: ({ total_kb: 0, avail_kb: 0, used_kb: 0, used_pct: 0, swap_total_kb: 0, swap_used_kb: 0 })
   property var psi: ({ some10: -1, full10: -1 })

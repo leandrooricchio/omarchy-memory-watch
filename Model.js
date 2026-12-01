@@ -1,4 +1,4 @@
-// Model.js - pure helpers for Task Health. No QML imports, so the tests can
+// Model.js - pure helpers for Memory Watch. No QML imports, so the tests can
 // load it in node.
 //
 // Every formatter takes an optional `num(value, decimals)`; the widgets pass
