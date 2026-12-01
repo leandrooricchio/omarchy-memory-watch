@@ -54,7 +54,7 @@ In the popup, `r` refreshes and `Esc` closes.
 ### Removing it
 
 ```bash
-omarchy plugin remove leandro.task-health
+omarchy plugin remove io.github.leandrooricchio.task-health
 ```
 
 The only file it ever writes is the small `$XDG_RUNTIME_DIR/task-health/prev`

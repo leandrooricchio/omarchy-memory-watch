@@ -16,7 +16,7 @@ import "Model.js" as Model
 // siblings; extra monitors cost nothing extra.
 BarWidget {
   id: root
-  moduleName: "leandro.task-health"
+  moduleName: "io.github.leandrooricchio.task-health"
 
   readonly property string ctlPath: String(Qt.resolvedUrl("bin/task-health-ctl")).replace(/^file:\/\//, "")
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 - 2026-12-01
+
+- The plugin id is now `io.github.leandrooricchio.task-health`, the
+  reverse-DNS form the Omarchy marketplace uses. If you installed 1.0.0,
+  remove `leandro.task-health` and add the plugin again.
+- CI runs on the current checkout and setup-node actions with Node 24.
+
 ## 1.0.0 - 2026-12-01
 
 First public release.

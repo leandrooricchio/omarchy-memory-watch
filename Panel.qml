@@ -11,7 +11,7 @@ import "Model.js" as Model
 // rendered.
 Panel {
   id: root
-  moduleName: "leandro.task-health"
+  moduleName: "io.github.leandrooricchio.task-health"
 
   property var anchorItem: null
   property var hostWidget: null
