@@ -100,6 +100,15 @@ Open the bar settings for the widget (or edit its entry in
 | `cpuAlertPct` | `80` | CPU alert threshold, as % of one core (100 = one full core). |
 | `ramAlertMb` | `2048` | Memory alert threshold for a single process, in MB of private memory. |
 
+## Translations
+
+English and Brazilian Portuguese, following Setup > Language without a
+restart. Strings live in `i18n/<language>.json`, one flat catalog per
+Omarchy language code; a missing string falls back to English. To add a
+language, copy `en.json` to the new code and translate the values, keeping
+every `%1` placeholder. `node tests/model.test.js` checks that each catalog
+has every key with the same placeholders.
+
 ## Privacy
 
 Everything stays on your machine. Task Health reads `/proc` and nothing

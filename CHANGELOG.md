@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 - 2026-12-01
+
+- Translated: English and Brazilian Portuguese, following Setup > Language
+  live. Numbers use the language's decimal separator.
+- Terminate results carry a code, so the confirmation line is worded in the
+  user's language; the helper's English message stays for the command line.
+- A process named like a placeholder (`%1`) is shown as is in the dialog.
+
 ## 1.0.1 - 2026-12-01
 
 - The plugin id is now `io.github.leandrooricchio.task-health`, the

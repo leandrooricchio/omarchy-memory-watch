@@ -18,6 +18,13 @@ BarWidget {
   id: root
   moduleName: "io.github.leandrooricchio.task-health"
 
+  // The plugin's own catalogs (i18n/<language>.json), following Setup >
+  // Language live. `fmt.num` gives Model.js the language's number format.
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  readonly property var fmt: ({
+    num: function(value, decimals) { return I18n.formatNumber(value, decimals) }
+  })
+
   readonly property string ctlPath: String(Qt.resolvedUrl("bin/task-health-ctl")).replace(/^file:\/\//, "")
 
   property var mem: ({ total_kb: 0, avail_kb: 0, used_kb: 0, used_pct: 0, swap_total_kb: 0, swap_used_kb: 0 })
@@ -170,9 +177,29 @@ BarWidget {
   function killProcess(pid, starttime) {
     if (actionProc.running) return
     root.actionOk = true
-    root.actionMessage = "Terminating PID " + pid + "…"
+    root.actionMessage = strings.t("kill.working", "Terminating PID %1…").arg(pid)
     actionProc.command = [root.ctlPath, "kill", String(pid), String(starttime)]
     actionProc.running = true
+  }
+
+  // The helper answers with a code; the sentence is ours, in the user's
+  // language. Its English `message` is the fallback for a code we do not know.
+  function killText(result) {
+    if (!result || typeof result.code !== "string") return strings.t("kill.failed", "Could not terminate the process")
+    var name = Model.plain(result.name, 40)
+    var pid = String(result.pid || "")
+    var fallback = result.message ? String(result.message) : strings.t("kill.failed", "Could not terminate the process")
+    switch (result.code) {
+    case "sent": return Model.fill(strings.t("kill.sent", "Sent SIGTERM to %1 (%2)"), name, pid)
+    case "session": return Model.fill(strings.t("kill.session", "%1 is part of the desktop session; not terminating it"), name)
+    case "reused": return strings.t("kill.reused", "PID %1 now belongs to a different process; nothing was sent").arg(pid)
+    case "gone": return strings.t("kill.gone", "Process already exited")
+    case "other-user": return strings.t("kill.other-user", "That process belongs to another user")
+    case "kernel": return strings.t("kill.kernel", "Refusing to terminate a kernel thread")
+    case "refused": return strings.t("kill.refused", "Refusing to terminate that process")
+    case "denied": return strings.t("kill.denied", "Permission denied")
+    }
+    return fallback
   }
 
   function injectPanel() {
@@ -292,7 +319,7 @@ BarWidget {
         var result = null
         try { result = JSON.parse(text) } catch (e) { result = null }
         root.actionOk = !!(result && result.ok)
-        root.actionMessage = Model.plain(result && result.message ? result.message : "Could not terminate the process", 120)
+        root.actionMessage = Model.plain(root.killText(result), 120)
         messageTimer.restart()
         root.leaderWidget().scan(true)
       }
@@ -303,22 +330,27 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: (root.unhealthy ? "󰀦 " : "󰘚 ") + (root.mem && root.mem.total_kb > 0 ? Model.formatBytesShort(root.mem.used_kb) : "RAM")
+    text: (root.unhealthy ? "󰀦 " : "󰘚 ") + (root.mem && root.mem.total_kb > 0 ? Model.formatBytesShort(root.mem.used_kb, root.fmt.num) : "RAM")
     fontSize: Style.font.bodySmall
     active: root.unhealthy
     dimmed: false
     tooltipText: {
       var lines = []
       if (root.mem && root.mem.total_kb > 0) {
-        lines.push("Memory " + Model.formatBytes(root.mem.used_kb) + " / " + Model.formatBytes(root.mem.total_kb) + " (" + root.mem.used_pct + "%)")
+        lines.push(strings.t("bar.memory", "Memory %1 / %2 (%3)")
+          .arg(Model.formatBytes(root.mem.used_kb, root.fmt.num))
+          .arg(Model.formatBytes(root.mem.total_kb, root.fmt.num))
+          .arg(Model.formatPercent(root.mem.used_pct, root.fmt.num)))
       } else {
-        lines.push("Memory: checking…")
+        lines.push(strings.t("bar.checking", "Memory: checking…"))
       }
       if (root.pressure === "severe" || root.pressure === "elevated") {
-        lines.push("Memory pressure: stalled " + root.psi.some10.toFixed(1) + "% of the last 10 s")
+        lines.push(strings.t("bar.pressure", "Memory pressure: stalled %1 of the last 10 s")
+          .arg(Model.formatPercent(root.psi.some10, root.fmt.num)))
       }
       if (root.alertCount > 0) {
-        lines.push(root.alertCount + " process alert" + (root.alertCount === 1 ? "" : "s"))
+        lines.push(strings.tn("bar.alerts", root.alertCount, "%1 process alerts")
+          .arg(I18n.formatNumber(root.alertCount, 0)))
       }
       return lines.join("\n")
     }

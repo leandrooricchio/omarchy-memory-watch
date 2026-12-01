@@ -463,31 +463,34 @@ def cmd_stats(args):
     emit(out)
 
 
-def fail(message):
-    emit({"ok": False, "message": message})
+# Results carry a `code` the widget translates, and an English `message` for
+# logs and the command line. `name` and `pid` fill the translated sentence.
+def fail(code, message, name="", pid=0):
+    emit({"ok": False, "code": code, "message": message, "name": name, "pid": pid})
     sys.exit(1)
 
 
 def cmd_kill(args):
     if len(args) < 2:
-        fail("usage: task-health-ctl kill <pid> <starttime>")
+        fail("usage", "usage: task-health-ctl kill <pid> <starttime>")
     try:
         pid = int(args[0])
         starttime = int(args[1])
     except ValueError:
-        fail("invalid pid or start time")
+        fail("invalid", "invalid pid or start time")
     if pid <= 1 or pid == os.getpid():
-        fail("refusing to terminate that process")
+        fail("refused", "refusing to terminate that process", "", pid)
 
     stat_text = read_text(f"{PROC}/{pid}/stat", 1024)
     st = parse_stat(stat_text) if stat_text else None
     if st is None:
-        fail("process already exited")
+        fail("gone", "process already exited", "", pid)
     comm, _, _, actual_start, is_kthread = st
+    name = plain(comm, COMM_LIMIT)
     if is_kthread:
-        fail("refusing to terminate a kernel thread")
+        fail("kernel", "refusing to terminate a kernel thread", name, pid)
     if actual_start != starttime:
-        fail("PID now belongs to a different process; nothing was sent")
+        fail("reused", "PID now belongs to a different process; nothing was sent", name, pid)
 
     # The ancestry walk needs ppids for the chain only, so read just that.
     chain = {}
@@ -502,17 +505,17 @@ def cmd_kill(args):
             break
         cur = s[1]
     if pid in chain or comm.lower() in PROTECTED_COMMS:
-        fail(f"{plain(comm, COMM_LIMIT)} is part of the desktop session; not terminating it")
+        fail("session", f"{name} is part of the desktop session; not terminating it", name, pid)
     if owner_uid(pid) != os.getuid():
-        fail("process belongs to another user")
+        fail("other-user", "process belongs to another user", name, pid)
 
     try:
         os.kill(pid, SIGTERM)
     except ProcessLookupError:
-        fail("process already exited")
+        fail("gone", "process already exited", name, pid)
     except PermissionError:
-        fail("permission denied")
-    emit({"ok": True, "message": f"Sent SIGTERM to {plain(comm, COMM_LIMIT)} ({pid})"})
+        fail("denied", "permission denied", name, pid)
+    emit({"ok": True, "code": "sent", "message": f"Sent SIGTERM to {name} ({pid})", "name": name, "pid": pid})
 
 
 def be_gentle():
@@ -535,7 +538,7 @@ def main(argv):
     elif cmd == "kill":
         cmd_kill(argv[2:])
     else:
-        fail(f"unknown command: {plain(cmd, 32)}")
+        fail("usage", f"unknown command: {plain(cmd, 32)}")
 
 
 if __name__ == "__main__":

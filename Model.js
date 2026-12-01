@@ -1,24 +1,42 @@
 // Model.js - pure helpers for Task Health. No QML imports, so the tests can
 // load it in node.
+//
+// Every formatter takes an optional `num(value, decimals)`; the widgets pass
+// Commons.I18n.formatNumber so numbers follow the chosen language's decimal
+// separator and digits. Without it, numbers come out as toFixed() would.
+
+function fixed(value, decimals, num) {
+  return typeof num === "function" ? num(value, decimals) : value.toFixed(decimals)
+}
 
 // kB in, human units out (binary, as the kernel reports them).
-function formatBytes(kb) {
+function formatBytes(kb, num) {
   if (typeof kb !== "number" || isNaN(kb) || kb <= 0) return "0 B"
-  if (kb < 1024) return kb.toFixed(0) + " KiB"
-  if (kb < 1024 * 1024) return (kb / 1024).toFixed(1) + " MiB"
-  return (kb / (1024 * 1024)).toFixed(2) + " GiB"
+  if (kb < 1024) return fixed(kb, 0, num) + " KiB"
+  if (kb < 1024 * 1024) return fixed(kb / 1024, 1, num) + " MiB"
+  return fixed(kb / (1024 * 1024), 2, num) + " GiB"
 }
 
 // Short form for the bar, where every character is width.
-function formatBytesShort(kb) {
+function formatBytesShort(kb, num) {
   if (typeof kb !== "number" || isNaN(kb) || kb <= 0) return "0M"
-  if (kb < 1024 * 1024) return Math.round(kb / 1024) + "M"
-  return (kb / (1024 * 1024)).toFixed(1) + "G"
+  if (kb < 1024 * 1024) return fixed(Math.round(kb / 1024), 0, num) + "M"
+  return fixed(kb / (1024 * 1024), 1, num) + "G"
 }
 
-function formatPercent(pct) {
+function formatPercent(pct, num) {
   if (typeof pct !== "number" || isNaN(pct)) return "0%"
-  return pct.toFixed(1) + "%"
+  return fixed(pct, 1, num) + "%"
+}
+
+// Fills %1, %2… in one pass, so a value that itself contains "%1" (a process
+// can be named anything) is never substituted again, as chained .arg() would.
+function fill(template) {
+  var args = arguments
+  return String(template).replace(/%([1-9])/g, function(match, n) {
+    var i = Number(n)
+    return i < args.length ? String(args[i]) : match
+  })
 }
 
 function clamp(val, min, max) {
@@ -99,9 +117,15 @@ function plain(text, limit) {
   return s
 }
 
-function cpuLabel(cpu) {
+// "CPU 12.3%", or "CPU …" before a second scan gives it a figure.
+function cpuLabel(cpu, num) {
   if (typeof cpu !== "number" || cpu < 0) return "CPU …"
-  return "CPU " + (cpu >= 100 ? cpu.toFixed(0) : cpu.toFixed(1)) + "%"
+  return "CPU " + cpuPercent(cpu, num)
+}
+
+function cpuPercent(cpu, num) {
+  if (typeof cpu !== "number" || cpu < 0) return "…"
+  return fixed(cpu, cpu >= 100 ? 0 : 1, num) + "%"
 }
 
 if (typeof module !== "undefined") {
@@ -110,10 +134,12 @@ if (typeof module !== "undefined") {
     formatBytesShort: formatBytesShort,
     formatPercent: formatPercent,
     clamp: clamp,
+    fill: fill,
     parseMeminfo: parseMeminfo,
     parsePsi: parsePsi,
     pressureLevel: pressureLevel,
     plain: plain,
-    cpuLabel: cpuLabel
+    cpuLabel: cpuLabel,
+    cpuPercent: cpuPercent
   }
 }

@@ -325,6 +325,7 @@ class TestKill(CtlTestCase):
         code, out, k = self.kill(10, 5)
         self.assertEqual(code, 0)
         self.assertTrue(out["ok"])
+        self.assertEqual((out["code"], out["name"], out["pid"]), ("sent", "spin", 10))
         k.assert_called_once_with(10, 15)
 
     def test_refuses_reused_pid(self):
@@ -332,12 +333,14 @@ class TestKill(CtlTestCase):
         code, out, k = self.kill(10, 5)
         self.assertEqual(code, 1)
         self.assertFalse(out["ok"])
+        self.assertEqual(out["code"], "reused")
         k.assert_not_called()
 
     def test_refuses_protected_comm(self):
         self.fake.add(10, "Hyprland", 1, start=5)
         code, out, k = self.kill(10, 5)
         self.assertEqual(code, 1)
+        self.assertEqual((out["code"], out["name"]), ("session", "Hyprland"))
         k.assert_not_called()
 
     def test_refuses_own_ancestors(self):
@@ -358,13 +361,15 @@ class TestKill(CtlTestCase):
     def test_refuses_other_users(self):
         self.fake.add(10, "spin", 1, start=5)
         with mock.patch.object(self.ctl, "owner_uid", lambda pid: os.getuid() + 1):
-            code, _, k = self.kill(10, 5)
+            code, out, k = self.kill(10, 5)
         self.assertEqual(code, 1)
+        self.assertEqual(out["code"], "other-user")
         k.assert_not_called()
 
     def test_missing_process(self):
         code, out, k = self.kill(4242, 5)
         self.assertEqual(code, 1)
+        self.assertEqual(out["code"], "gone")
         k.assert_not_called()
 
 

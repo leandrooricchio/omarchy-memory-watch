@@ -30,6 +30,9 @@ Panel {
 
   readonly property int alertCount: root.alerts ? root.alerts.length : 0
 
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  readonly property var num: hostWidget ? hostWidget.fmt.num : undefined
+
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property color faint: Qt.darker(foreground, 1.7)
@@ -92,10 +95,10 @@ Panel {
 
   function pressureText() {
     if (!root.psi || root.psi.some10 < 0) return ""
-    var pct = root.psi.some10.toFixed(1) + "%"
-    if (root.pressure === "severe") return "Memory pressure: severe. Tasks stalled " + pct + " of the last 10 s"
-    if (root.pressure === "elevated") return "Memory pressure: elevated. Tasks stalled " + pct + " of the last 10 s"
-    return "Memory pressure: none (" + pct + ")"
+    var pct = Model.formatPercent(root.psi.some10, root.num)
+    if (root.pressure === "severe") return strings.t("panel.pressureSevere", "Memory pressure: severe. Tasks stalled %1 of the last 10 s").arg(pct)
+    if (root.pressure === "elevated") return strings.t("panel.pressureElevated", "Memory pressure: elevated. Tasks stalled %1 of the last 10 s").arg(pct)
+    return strings.t("panel.pressureNone", "Memory pressure: none (%1)").arg(pct)
   }
 
   KeyboardPanel {
@@ -136,8 +139,8 @@ Panel {
           PanelHero {
             title: "Task Health"
             meta: (root.mem && root.mem.total_kb > 0)
-              ? (Model.formatBytes(root.mem.used_kb) + " used · " + Model.formatBytes(root.mem.avail_kb) + " available")
-              : "Reading memory…"
+              ? strings.t("panel.meta", "%1 used · %2 available").arg(Model.formatBytes(root.mem.used_kb, root.num)).arg(Model.formatBytes(root.mem.avail_kb, root.num))
+              : strings.t("panel.reading", "Reading memory…")
             foreground: root.foreground
             fontFamily: root.fontFamily
 
@@ -154,7 +157,7 @@ Panel {
             trailingControl: Component {
               PanelActionButton {
                 iconText: "󰑐"
-                tooltipText: "Refresh now (r)"
+                tooltipText: strings.t("panel.refresh", "Refresh now (r)")
                 foreground: root.foreground
                 hoverColor: Color.accent
                 fontFamily: root.fontFamily
@@ -194,7 +197,7 @@ Panel {
                 id: usedText
                 textFormat: Text.PlainText
                 anchors.left: parent.left
-                text: "Used " + Model.formatBytes(root.mem ? root.mem.used_kb : 0) + " (" + (root.mem ? root.mem.used_pct : 0) + "%)"
+                text: strings.t("panel.used", "Used %1 (%2)").arg(Model.formatBytes(root.mem ? root.mem.used_kb : 0, root.num)).arg(Model.formatPercent(root.mem ? root.mem.used_pct : 0, root.num))
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -204,7 +207,7 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 anchors.right: parent.right
-                text: "Total " + Model.formatBytes(root.mem ? root.mem.total_kb : 0)
+                text: strings.t("panel.total", "Total %1").arg(Model.formatBytes(root.mem ? root.mem.total_kb : 0, root.num))
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -215,7 +218,7 @@ Panel {
             Text {
               textFormat: Text.PlainText
               visible: root.mem && root.mem.swap_total_kb > 0
-              text: "Swap " + Model.formatBytes(root.mem ? root.mem.swap_used_kb : 0) + " of " + Model.formatBytes(root.mem ? root.mem.swap_total_kb : 0)
+              text: strings.t("panel.swap", "Swap %1 of %2").arg(Model.formatBytes(root.mem ? root.mem.swap_used_kb : 0, root.num)).arg(Model.formatBytes(root.mem ? root.mem.swap_total_kb : 0, root.num))
               color: root.faint
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
@@ -238,7 +241,8 @@ Panel {
           Text {
             textFormat: Text.PlainText
             visible: text !== ""
-            text: root.actionMessage !== "" ? root.actionMessage : root.statsError
+            text: root.actionMessage !== "" ? root.actionMessage
+              : (root.statsError !== "" ? strings.t("panel.scanFailed", root.statsError) : "")
             color: root.actionMessage !== "" && root.actionOk ? Color.accent : Color.urgent
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -256,7 +260,7 @@ Panel {
             PanelSeparator { foreground: root.foreground }
 
             PanelSectionHeader {
-              text: "ALERTS (" + root.alertCount + ")"
+              text: strings.t("panel.alerts", "ALERTS (%1)").arg(I18n.formatNumber(root.alertCount, 0))
               foreground: root.foreground
               fontFamily: root.fontFamily
             }
@@ -305,10 +309,9 @@ Panel {
 
                     Text {
                       textFormat: Text.PlainText
-                      text: (alertCard.modelData.type === "high-cpu"
-                        ? "High CPU (" + Model.cpuLabel(alertCard.modelData.cpu).slice(4) + "): "
-                        : "High memory (" + Model.formatBytes(alertCard.modelData.private_kb) + "): ")
-                        + alertCard.modelData.comm
+                      text: alertCard.modelData.type === "high-cpu"
+                        ? Model.fill(strings.t("panel.highCpu", "High CPU (%1): %2"), Model.cpuPercent(alertCard.modelData.cpu, root.num), alertCard.modelData.comm)
+                        : Model.fill(strings.t("panel.highMemory", "High memory (%1): %2"), Model.formatBytes(alertCard.modelData.private_kb, root.num), alertCard.modelData.comm)
                       color: root.foreground
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -334,7 +337,7 @@ Panel {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     iconText: "󰆴"
-                    tooltipText: "Terminate PID " + alertCard.modelData.pid
+                    tooltipText: strings.t("panel.terminatePid", "Terminate PID %1").arg(alertCard.modelData.pid)
                     foreground: Color.urgent
                     hoverColor: Color.urgent
                     fontFamily: root.fontFamily
@@ -349,7 +352,7 @@ Panel {
           PanelSeparator { foreground: root.foreground }
 
           PanelSectionHeader {
-            text: "MEMORY BY CATEGORY"
+            text: strings.t("panel.categories", "MEMORY BY CATEGORY")
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
@@ -357,7 +360,7 @@ Panel {
           Text {
             textFormat: Text.PlainText
             visible: !root.hasScan
-            text: root.statsError !== "" ? root.statsError : "Scanning processes…"
+            text: root.statsError !== "" ? strings.t("panel.scanFailed", root.statsError) : strings.t("panel.scanning", "Scanning processes…")
             color: root.faint
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -400,7 +403,7 @@ Panel {
 
                   Text {
                     textFormat: Text.PlainText
-                    text: catItem.modelData.name
+                    text: strings.t("category." + catItem.modelData.key, catItem.modelData.name)
                     color: root.foreground
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
@@ -411,7 +414,7 @@ Panel {
 
                   Text {
                     textFormat: Text.PlainText
-                    text: catItem.modelData.procs + (catItem.modelData.procs === 1 ? " process" : " processes")
+                    text: strings.tn("panel.processes", catItem.modelData.procs, "%1 processes").arg(I18n.formatNumber(catItem.modelData.procs, 0))
                     color: root.faint
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
@@ -424,7 +427,7 @@ Panel {
                   anchors.right: parent.right
                   anchors.rightMargin: Style.spacing.rowPaddingX
                   anchors.verticalCenter: parent.verticalCenter
-                  text: Model.formatBytes(catItem.modelData.private_kb)
+                  text: Model.formatBytes(catItem.modelData.private_kb, root.num)
                   color: root.foreground
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
@@ -438,7 +441,7 @@ Panel {
           PanelSeparator { foreground: root.foreground }
 
           PanelSectionHeader {
-            text: "TOP PROCESSES BY MEMORY"
+            text: strings.t("panel.topProcesses", "TOP PROCESSES BY MEMORY")
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
@@ -497,7 +500,7 @@ Panel {
 
                     Text {
                       textFormat: Text.PlainText
-                      text: Model.cpuLabel(procSurface.modelData.cpu) + (procSurface.modelData.cmd ? " · " + procSurface.modelData.cmd : "")
+                      text: Model.cpuLabel(procSurface.modelData.cpu, root.num) + (procSurface.modelData.cmd ? " · " + procSurface.modelData.cmd : "")
                       color: root.faint
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption
@@ -514,7 +517,7 @@ Panel {
 
                     Text {
                       textFormat: Text.PlainText
-                      text: Model.formatBytes(procSurface.modelData.private_kb)
+                      text: Model.formatBytes(procSurface.modelData.private_kb, root.num)
                       color: root.foreground
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -528,7 +531,7 @@ Panel {
                       opacity: procSurface.modelData.killable === true ? 1 : 0
                       enabled: procSurface.modelData.killable === true
                       iconText: "󰆴"
-                      tooltipText: "Terminate PID " + procSurface.modelData.pid
+                      tooltipText: strings.t("panel.terminatePid", "Terminate PID %1").arg(procSurface.modelData.pid)
                       foreground: root.dim
                       hoverColor: Color.urgent
                       fontFamily: root.fontFamily
@@ -542,7 +545,7 @@ Panel {
 
           Text {
             textFormat: Text.PlainText
-            text: "Memory is private (anonymous) memory, so shared pages are not counted twice. Right-click the bar icon or press r to refresh · Esc closes"
+            text: strings.t("panel.footer", "Memory is private (anonymous) memory, so shared pages are not counted twice. Right-click the bar icon or press r to refresh · Esc closes")
             color: root.faint
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -562,11 +565,11 @@ Panel {
       selectedIndex: 0
       // Names the command too, so the dialog says exactly which process this
       // is when two alerts look alike.
-      message: "Terminate " + root.confirmName + " (PID " + root.confirmPid + ")?\n"
+      message: Model.fill(strings.t("confirm.message", "Terminate %1 (PID %2)?"), root.confirmName, root.confirmPid) + "\n"
         + (root.confirmCmd !== "" ? root.confirmCmd + "\n" : "")
-        + "It is sent SIGTERM and may lose unsaved work."
-      cancelText: "Cancel"
-      confirmText: "Terminate"
+        + strings.t("confirm.warning", "It is sent SIGTERM and may lose unsaved work.")
+      cancelText: strings.t("confirm.cancel", "Cancel")
+      confirmText: strings.t("confirm.terminate", "Terminate")
       foreground: root.foreground
       fontFamily: root.fontFamily
       onCanceled: root.cancelKill()

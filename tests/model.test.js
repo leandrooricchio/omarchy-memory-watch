@@ -59,4 +59,29 @@ assert.strictEqual(Model.cpuLabel(-1), "CPU …")
 assert.strictEqual(Model.cpuLabel(12.34), "CPU 12.3%")
 assert.strictEqual(Model.cpuLabel(250), "CPU 250%")
 
+// Numbers go through the language's formatter when one is given.
+const comma = function(v, d) { return v.toFixed(d).replace(".", ",") }
+assert.strictEqual(Model.formatBytes(2048 * 1024, comma), "2,00 GiB")
+assert.strictEqual(Model.formatBytesShort(5.24 * 1024 * 1024, comma), "5,2G")
+assert.strictEqual(Model.formatPercent(42.56, comma), "42,6%")
+assert.strictEqual(Model.cpuLabel(12.34, comma), "CPU 12,3%")
+assert.strictEqual(Model.cpuPercent(-1), "…")
+assert.strictEqual(Model.cpuPercent(250), "250%")
+
+// fill() substitutes once: a process named "%2" stays "%2".
+assert.strictEqual(Model.fill("Terminate %1 (PID %2)?", "%2", 42), "Terminate %2 (PID 42)?")
+assert.strictEqual(Model.fill("%2 before %1", "a", "b"), "b before a")
+assert.strictEqual(Model.fill("missing %3", "a"), "missing %3")
+
+// Every key in en.json is in pt-BR.json, with the same placeholders.
+const fs = require("fs")
+const path = require("path")
+const en = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "en.json"), "utf8"))
+const pt = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "pt-BR.json"), "utf8"))
+const holes = function(v) { return JSON.stringify(v).match(/%[1-9]/g) || [] }
+for (const key of Object.keys(en)) {
+  assert.ok(key in pt, "pt-BR is missing " + key)
+  assert.deepStrictEqual(holes(pt[key]).sort(), holes(en[key]).sort(), "placeholders differ for " + key)
+}
+
 console.log("All task-health Model.js tests passed")
