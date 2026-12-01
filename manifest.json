@@ -3,9 +3,9 @@
   "id": "leandro.task-health",
   "name": "Task Health",
   "version": "1.0.0",
-  "author": "Leandro",
+  "author": "Leandro Oricchio",
   "license": "MIT",
-  "description": "System memory health, categorized RAM consumers, and runaway process anomaly alerts with one-click remedies.",
+  "description": "A system health monitor that costs the machine almost nothing: RAM and memory pressure in the bar read straight from /proc, memory grouped by what owns it (browsers, AI agents, dev tools, desktop), and alerts for processes that stay hot or grow huge, with a confirmed terminate that never touches your desktop session. No privileges, no network, nothing written to disk.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,29 +14,64 @@
   },
   "barWidget": {
     "displayName": "Task Health",
-    "description": "Categorized RAM & CPU health monitor with anomaly detection and process kill remedies.",
+    "description": "RAM and memory pressure in the bar; memory by category, top processes, and sustained CPU / high-memory alerts in the popup.",
     "category": "System",
     "aliases": [
       "health",
       "memory",
       "ram",
-      "doctor"
+      "cpu",
+      "processes",
+      "task manager"
     ],
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
-      "refreshSec": 5
+      "refreshSec": 5,
+      "scanIntervalSec": 30,
+      "cpuAlertPct": 80,
+      "ramAlertMb": 2048
     },
     "schema": [
       {
         "key": "refreshSec",
         "type": "integer",
-        "label": "Refresh interval (seconds)",
+        "label": "Bar refresh (seconds)",
         "min": 2,
         "max": 60,
         "step": 1,
         "defaultValue": 5,
-        "description": "How often system memory and process health are sampled."
+        "description": "How often the RAM figure and memory pressure in the bar are updated. Read straight from /proc, so this starts no process."
+      },
+      {
+        "key": "scanIntervalSec",
+        "type": "integer",
+        "label": "Background alert scan (seconds, 0 = off)",
+        "min": 0,
+        "max": 600,
+        "step": 10,
+        "defaultValue": 30,
+        "description": "How often processes are checked for alerts while the popup is closed. Each scan takes a few tens of milliseconds of CPU. 0 scans only while the popup is open (every 3 seconds)."
+      },
+      {
+        "key": "cpuAlertPct",
+        "type": "integer",
+        "label": "CPU alert (% of one core)",
+        "min": 10,
+        "max": 1600,
+        "step": 10,
+        "defaultValue": 80,
+        "description": "Alert when a process stays at or above this CPU usage for at least 15 seconds. 100 is one full core."
+      },
+      {
+        "key": "ramAlertMb",
+        "type": "integer",
+        "label": "Memory alert (MB per process)",
+        "min": 256,
+        "max": 1048576,
+        "step": 256,
+        "defaultValue": 2048,
+        "description": "Alert when a single process holds at least this much private memory."
       }
     ]
   }

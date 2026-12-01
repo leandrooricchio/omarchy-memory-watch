@@ -1,11 +1,62 @@
 const assert = require("assert")
 const Model = require("../Model.js")
 
+// formatBytes takes kB.
 assert.strictEqual(Model.formatBytes(0), "0 B")
+assert.strictEqual(Model.formatBytes(-5), "0 B")
+assert.strictEqual(Model.formatBytes(NaN), "0 B")
 assert.strictEqual(Model.formatBytes(512), "512 KiB")
 assert.strictEqual(Model.formatBytes(500 * 1024), "500.0 MiB")
 assert.strictEqual(Model.formatBytes(2048 * 1024), "2.00 GiB")
+assert.strictEqual(Model.formatBytesShort(500 * 1024), "500M")
+assert.strictEqual(Model.formatBytesShort(5.24 * 1024 * 1024), "5.2G")
 assert.strictEqual(Model.formatPercent(42.56), "42.6%")
 assert.strictEqual(Model.clamp(150, 0, 100), 100)
+assert.strictEqual(Model.clamp(-1, 0, 100), 0)
+
+// meminfo: used = MemTotal - MemAvailable, like free(1).
+const meminfo = [
+  "MemTotal:       16000000 kB",
+  "MemFree:         1000000 kB",
+  "MemAvailable:    6000000 kB",
+  "Buffers:          100000 kB",
+  "Cached:          4000000 kB",
+  "SwapTotal:       8000000 kB",
+  "SwapFree:        7000000 kB",
+  "Hugepagesize:       2048 kB",
+  ""
+].join("\n")
+const mem = Model.parseMeminfo(meminfo)
+assert.strictEqual(mem.total_kb, 16000000)
+assert.strictEqual(mem.avail_kb, 6000000)
+assert.strictEqual(mem.used_kb, 10000000)
+assert.strictEqual(mem.used_pct, 62.5)
+assert.strictEqual(mem.swap_total_kb, 8000000)
+assert.strictEqual(mem.swap_used_kb, 1000000)
+// Empty or unreadable file never throws and never divides by zero.
+assert.deepStrictEqual(Model.parseMeminfo(""), { total_kb: 0, avail_kb: 0, used_kb: 0, used_pct: 0, swap_total_kb: 0, swap_used_kb: 0 })
+assert.strictEqual(Model.parseMeminfo(undefined).used_pct, 0)
+
+// PSI
+const psi = Model.parsePsi("some avg10=12.50 avg60=3.00 avg300=1.00 total=123\nfull avg10=4.25 avg60=1.00 avg300=0.00 total=45\n")
+assert.strictEqual(psi.some10, 12.5)
+assert.strictEqual(psi.full10, 4.25)
+assert.deepStrictEqual(Model.parsePsi(""), { some10: -1, full10: -1 })
+assert.strictEqual(Model.pressureLevel(-1), "unknown")
+assert.strictEqual(Model.pressureLevel(0.3), "ok")
+assert.strictEqual(Model.pressureLevel(5), "elevated")
+assert.strictEqual(Model.pressureLevel(35), "severe")
+
+// plain(): markup-shaped process names must not survive as markup.
+const evil = Model.plain('<img src="https://example.invalid/tracker">')
+assert.ok(evil.indexOf("<") === -1 && evil.indexOf(">") === -1, evil)
+assert.strictEqual(Model.plain("a&amp;b"), "a＆amp;b")
+assert.strictEqual(Model.plain("line\nbreak sep\u0007bell"), "line break sep bell")
+assert.strictEqual(Model.plain(null), "")
+assert.strictEqual(Model.plain("x".repeat(500), 40).length, 40)
+
+assert.strictEqual(Model.cpuLabel(-1), "CPU …")
+assert.strictEqual(Model.cpuLabel(12.34), "CPU 12.3%")
+assert.strictEqual(Model.cpuLabel(250), "CPU 250%")
 
 console.log("All task-health Model.js tests passed")

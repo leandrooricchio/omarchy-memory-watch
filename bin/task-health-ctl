@@ -1,184 +1,537 @@
-#!/usr/bin/env python3
-import sys
+#!/usr/bin/python3 -IS
+"""Task Health helper: one cheap pass over /proc, printed as one JSON line.
+
+  task-health-ctl stats [--cpu-alert PCT] [--ram-alert-mb MB]
+  task-health-ctl kill <pid> <starttime>
+
+A health monitor must never be the thing that hurts the machine, so this
+helper is built to be cheap and to get out of the way:
+
+  * It reads only /proc/<pid>/stat and /proc/<pid>/statm for every process.
+    Neither takes the target's mmap lock, so a process stuck under memory
+    pressure cannot stall the scan. /proc/<pid>/cmdline (which can block) is
+    read only for the handful of processes that are actually shown.
+  * It renices itself and volunteers to be the first thing the OOM killer
+    takes.
+  * CPU usage is a real delta between two scans, not ps's lifetime average.
+    The previous scan lives in $XDG_RUNTIME_DIR/task-health/prev (tmpfs, i.e.
+    RAM, never disk).
+
+PROC_ROOT and TASK_HEALTH_STATE_DIR override the paths, for tests.
+"""
+
 import os
-import subprocess
-import json
+import sys
+import time
 
-def get_meminfo():
-    mem = {}
+# json and signal are deliberately not imported: json pulls in re and signal
+# pulls in enum, which together triple this script's startup cost. The output
+# is a few flat dicts, so a small encoder does the job.
+
+SIGTERM = 15
+
+
+def to_json(value):
+    if value is True:
+        return "true"
+    if value is False or value is None:
+        return "false" if value is False else "null"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value) if value == value and abs(value) != float("inf") else "null"
+    if isinstance(value, str):
+        out = ['"']
+        for ch in value:
+            if ch == '"':
+                out.append('\\"')
+            elif ch == "\\":
+                out.append("\\\\")
+            elif ord(ch) < 0x20 or 0x7F <= ord(ch) < 0xA0 or 0xD800 <= ord(ch) < 0xE000 or ch in "\u2028\u2029":
+                out.append("\\u%04x" % ord(ch))
+            else:
+                out.append(ch)
+        out.append('"')
+        return "".join(out)
+    if isinstance(value, dict):
+        return "{" + ",".join(to_json(str(k)) + ":" + to_json(v) for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(to_json(v) for v in value) + "]"
+    return to_json(str(value))
+
+
+def emit(obj):
+    sys.stdout.buffer.write((to_json(obj) + "\n").encode("utf-8", "replace"))
+    sys.stdout.flush()
+
+PROC = os.environ.get("PROC_ROOT", "/proc")
+
+TOP_LIMIT = 8
+ALERT_LIMIT = 10
+CMD_LIMIT = 80
+COMM_LIMIT = 32
+# A process must stay above the CPU threshold for this long before it is
+# reported: one compile or page load is not an anomaly.
+CPU_SUSTAIN_SEC = 15.0
+# A previous scan older than this is too stale to average against.
+MAX_SAMPLE_GAP_SEC = 900.0
+
+DEFAULT_CPU_ALERT = 80.0
+DEFAULT_RAM_ALERT_MB = 2048
+
+# Matched against the lower-cased kernel comm (at most 15 characters).
+CATEGORY_COMMS = {
+    "browsers": {
+        "chrome", "chromium", "firefox", "firefox-bin", "brave", "brave-browser",
+        "vivaldi-bin", "msedge", "librewolf", "zen", "zen-bin", "opera",
+        "thorium", "helium", "qutebrowser", "epiphany", "floorp",
+    },
+    "agents": {
+        "claude", "codex", "opencode", "gemini", "aider", "cursor-agent",
+        "goose", "crush", "amp", "copilot", "ollama",
+    },
+    "dev": {
+        "node", "bun", "deno", "java", "ruby", "beam.smp", "erl", "python3",
+        "rust-analyzer", "gopls", "clangd", "nvim", "vim", "code", "cursor",
+        "zed", "zeditor", "dockerd", "containerd", "containerd-shim",
+        "postgres", "redis-server", "mysqld", "mariadbd", "mongod", "cargo",
+        "rustc", "go", "gcc", "cc1", "cc1plus", "ld", "make", "ninja",
+    },
+    "desktop": {
+        "hyprland", "quickshell", "qs", "xwayland", "pipewire",
+        "pipewire-pulse", "wireplumber", "mako", "swaybg", "swayosd-server",
+        "hypridle", "hyprlock", "hyprsunset", "walker", "elephant", "uwsm",
+        "xdg-desktop-por", "dbus-daemon", "dbus-broker", "fcitx5",
+        "gnome-keyring-d", "polkit-gnome-au", "waybar",
+    },
+}
+
+CATEGORY_META = [
+    ("browsers", "Browsers", "󰊯"),
+    ("agents", "AI agents", "󰚩"),
+    ("dev", "Dev tools & services", "󰡨"),
+    ("desktop", "Desktop session", "󰍹"),
+    ("other", "Everything else", "󰘚"),
+]
+
+# An app owns everything it spawns: a node under claude is the agent's, a
+# GPU process under chromium is the browser's. Only these categories pass
+# down to children; desktop does not, or everything Hyprland launched would
+# count as desktop.
+OWNING_CATEGORIES = ("browsers", "agents")
+INHERITED_CATEGORIES = ("dev",)
+
+# Never offered for termination: killing any of these ends the session, the
+# shell this plugin lives in, or audio.
+PROTECTED_COMMS = {
+    "systemd", "hyprland", "quickshell", "qs", "xwayland", "pipewire",
+    "pipewire-pulse", "wireplumber", "dbus-daemon", "dbus-broker", "sddm",
+    "uwsm", "gnome-keyring-d", "login", "systemd-logind", "polkitd",
+}
+
+
+def comm_to_category(comm):
+    c = comm.lower()
+    for key, names in CATEGORY_COMMS.items():
+        if c in names:
+            return key
+    return None
+
+
+def plain(text, limit):
+    """Strip control characters and bound the length of untrusted text."""
+    out = "".join(ch if ch.isprintable() else " " for ch in str(text))
+    out = " ".join(out.split())
+    if len(out) > limit:
+        out = out[: limit - 1] + "…"
+    return out
+
+
+def read_text(path, limit=8192):
+    # Raw os.open/os.read: buffered file objects cost about three times as
+    # much, and this runs twice for every process on the machine.
     try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                parts = line.split(":")
-                if len(parts) == 2:
-                    mem[parts[0].strip()] = int(parts[1].split()[0]) # KB
-    except Exception:
-        pass
-    total_kb = mem.get("MemTotal", 0)
-    avail_kb = mem.get("MemAvailable", 0)
-    free_kb = mem.get("MemFree", 0)
-    cached_kb = mem.get("Cached", 0) + mem.get("Buffers", 0)
-    used_kb = max(0, total_kb - avail_kb)
-    return {
-        "total_kb": total_kb,
-        "avail_kb": avail_kb,
-        "free_kb": free_kb,
-        "cached_kb": cached_kb,
-        "used_kb": used_kb,
-        "used_pct": round((used_kb / total_kb * 100) if total_kb > 0 else 0, 1)
-    }
-
-def get_zram_info():
-    data_kb = 0
-    compr_kb = 0
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return None
     try:
-        with open("/sys/block/zram0/mm_stat") as f:
-            parts = f.read().split()
-            data_kb = int(parts[0]) // 1024
-            compr_kb = int(parts[1]) // 1024
-    except Exception:
-        pass
-    ratio = round((data_kb / compr_kb), 1) if compr_kb > 0 else 1.0
-    return {
-        "data_kb": data_kb,
-        "compr_kb": compr_kb,
-        "ratio": ratio
-    }
+        return os.read(fd, limit).decode("utf-8", "replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
-def cmd_stats():
-    mem = get_meminfo()
-    zram = get_zram_info()
 
-    # Get processes via ps
+def parse_stat(text):
+    """Return (comm, ppid, ticks, starttime, is_kthread) from /proc/<pid>/stat."""
+    # comm sits in parentheses and may itself contain spaces or ')'.
+    lp = text.find("(")
+    rp = text.rfind(")")
+    if lp < 0 or rp < lp:
+        return None
+    comm = text[lp + 1 : rp]
+    f = text[rp + 2 :].split()
+    if len(f) < 20:
+        return None
     try:
-        out = subprocess.check_output(
-            ["ps", "-eo", "pid,%cpu,%mem,rss,time,comm,args", "--no-headers"],
-            stderr=subprocess.DEVNULL
-        ).decode("utf-8", errors="ignore")
-    except Exception:
-        out = ""
+        ppid = int(f[1])
+        flags = int(f[6])
+        ticks = int(f[11]) + int(f[12])
+        starttime = int(f[19])
+    except ValueError:
+        return None
+    is_kthread = bool(flags & 0x00200000)  # PF_KTHREAD
+    return comm, ppid, ticks, starttime, is_kthread
 
-    categories = {
-        "browsers": {"key": "browsers", "name": "Browsers (Chrome/Firefox)", "icon": "󰊯", "rss_kb": 0, "procs": 0},
-        "agents": {"key": "agents", "name": "AI & Agent CLIs", "icon": "󰚩", "rss_kb": 0, "procs": 0},
-        "dev": {"key": "dev", "name": "Dev Services & Runtimes", "icon": "󰡨", "rss_kb": 0, "procs": 0},
-        "desktop": {"key": "desktop", "name": "Desktop Shell & Daemons", "icon": "󰍹", "rss_kb": 0, "procs": 0},
-        "other": {"key": "other", "name": "System & Other Apps", "icon": "󰘚", "rss_kb": 0, "procs": 0}
-    }
 
-    all_procs = []
-    alerts = []
+def parse_statm(text):
+    """Private (anonymous) resident memory in pages: resident minus shared."""
+    f = text.split()
+    if len(f) < 3:
+        return None
+    try:
+        resident = int(f[1])
+        shared = int(f[2])
+    except ValueError:
+        return None
+    return max(0, resident - shared)
 
-    for line in out.splitlines():
-        parts = line.strip().split(None, 6)
-        if len(parts) < 7:
+
+def scan_processes():
+    """One pass over /proc. Returns {pid: dict}."""
+    procs = {}
+    try:
+        entries = os.listdir(PROC)
+    except OSError:
+        return procs
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        stat_text = read_text(f"{PROC}/{name}/stat", 1024)
+        if stat_text is None:
+            continue  # exited mid-scan
+        st = parse_stat(stat_text)
+        if st is None or st[4]:
+            continue  # unparsable or a kernel thread
+        statm_text = read_text(f"{PROC}/{name}/statm", 256)
+        private_pages = parse_statm(statm_text) if statm_text else None
+        if private_pages is None:
+            continue
+        comm, ppid, ticks, starttime, _ = st
+        procs[pid] = {
+            "comm": comm,
+            "ppid": ppid,
+            "ticks": ticks,
+            "starttime": starttime,
+            "private_pages": private_pages,
+        }
+    return procs
+
+
+def categorize(procs):
+    """Assign each process a category, letting apps own their children."""
+    cache = {}
+
+    def chain(pid):
+        seen = 0
+        while pid in procs and seen < 64:
+            yield pid
+            pid = procs[pid]["ppid"]
+            seen += 1
+
+    for pid in procs:
+        if pid in cache:
+            continue
+        own = comm_to_category(procs[pid]["comm"])
+        owner = None
+        inherited = None
+        for anc in chain(pid):
+            cat = comm_to_category(procs[anc]["comm"])
+            if cat in OWNING_CATEGORIES:
+                owner = cat
+                break
+            if anc != pid and inherited is None and cat in INHERITED_CATEGORIES:
+                inherited = cat
+        cache[pid] = owner or own or inherited or "other"
+    return cache
+
+
+def ancestors_of(pid, procs):
+    out = set()
+    seen = 0
+    while pid in procs and seen < 64:
+        out.add(pid)
+        pid = procs[pid]["ppid"]
+        seen += 1
+    return out
+
+
+def state_dir():
+    override = os.environ.get("TASK_HEALTH_STATE_DIR")
+    if override:
+        return override
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return os.path.join(runtime, "task-health") if runtime else None
+
+
+def load_state(directory):
+    """Previous scan: first line is its monotonic time, then one line per
+    process: "pid starttime ticks high_since"."""
+    if not directory:
+        return None
+    text = read_text(os.path.join(directory, "prev"), 1 << 20)
+    if not text:
+        return None
+    lines = text.split("\n")
+    try:
+        then = float(lines[0])
+    except ValueError:
+        return None
+    procs = {}
+    for line in lines[1:]:
+        f = line.split()
+        if len(f) != 4:
             continue
         try:
-            pid = int(parts[0])
-            cpu = float(parts[1])
-            mem_pct = float(parts[2])
-            rss = int(parts[3])
-            time_str = parts[4]
-            comm = parts[5]
-            args = parts[6]
-        except Exception:
+            procs[int(f[0])] = (int(f[1]), int(f[2]), float(f[3]))
+        except ValueError:
             continue
+    return {"t": then, "p": procs}
 
-        comm_lower = comm.lower()
-        args_lower = args.lower()
 
-        # Categorization
-        if any(b in comm_lower or b in args_lower for b in ["chrome", "chromium", "firefox", "brave", "edge"]):
-            cat = "browsers"
-        elif any(a in comm_lower for a in ["claude", "agy", "codex", "opencode", "antigravity"]):
-            cat = "agents"
-        elif any(d in comm_lower for d in ["dockerd", "containerd", "postgres", "redis", "node", "bun", "beam.smp", "mongod"]):
-            cat = "dev"
-        elif any(w in comm_lower for w in ["quickshell", "hyprland", "voxtype", "wireplumber", "pipewire", "waybar"]):
-            cat = "desktop"
+def save_state(directory, then, records):
+    if not directory:
+        return
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        tmp = os.path.join(directory, f".prev.{os.getpid()}")
+        with open(tmp, "w") as f:
+            f.write(repr(then) + "\n")
+            f.write("".join(f"{pid} {r[0]} {r[1]} {r[2]!r}\n" for pid, r in records.items()))
+        os.replace(tmp, os.path.join(directory, "prev"))
+    except OSError:
+        pass
+
+
+def read_cmdline(pid):
+    raw = read_text(f"{PROC}/{pid}/cmdline", 4096)
+    if not raw:
+        return ""
+    return raw.replace("\0", " ")
+
+
+def owner_uid(pid):
+    try:
+        return os.stat(f"{PROC}/{pid}").st_uid
+    except OSError:
+        return None
+
+
+def protected_pids(procs, me):
+    """The helper's own ancestors: the shell that runs us, and its parents."""
+    return ancestors_of(me, procs)
+
+
+def is_killable(pid, info, guarded, my_uid):
+    if pid <= 1 or pid in guarded:
+        return False
+    if info["comm"].lower() in PROTECTED_COMMS:
+        return False
+    return owner_uid(pid) == my_uid
+
+
+def compute_cpu(procs, prev, now, clk_tck):
+    """Per-pid CPU% (of one core) since the previous scan, plus sustain bookkeeping."""
+    cpu = {}
+    high_since = {}
+    if not prev:
+        return cpu, high_since, None
+    then = prev["t"]
+    gap = now - then
+    if gap < 0.5 or gap > MAX_SAMPLE_GAP_SEC:
+        return cpu, high_since, None
+    old = prev["p"]
+    for pid, info in procs.items():
+        rec = old.get(pid)
+        # A pid whose start time changed is a different process that reused
+        # the number; it gets no history.
+        if rec is None or rec[0] != info["starttime"]:
+            continue
+        delta = info["ticks"] - rec[1]
+        if delta < 0:
+            continue
+        cpu[pid] = round(delta / clk_tck / gap * 100.0, 1)
+        if rec[2]:
+            high_since[pid] = rec[2]
+    return cpu, high_since, then
+
+
+def cmd_stats(args):
+    cpu_alert = DEFAULT_CPU_ALERT
+    ram_alert_mb = DEFAULT_RAM_ALERT_MB
+    i = 0
+    while i < len(args):
+        if args[i] == "--cpu-alert" and i + 1 < len(args):
+            cpu_alert = max(1.0, float(args[i + 1]))
+            i += 2
+        elif args[i] == "--ram-alert-mb" and i + 1 < len(args):
+            ram_alert_mb = max(64, int(args[i + 1]))
+            i += 2
         else:
-            cat = "other"
+            i += 1
 
-        categories[cat]["rss_kb"] += rss
-        categories[cat]["procs"] += 1
+    page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+    clk_tck = os.sysconf("SC_CLK_TCK")
+    me = os.getpid()
+    now = time.monotonic()
 
-        proc_info = {
+    procs = scan_processes()
+    procs.pop(me, None)
+    cats = categorize(procs)
+
+    sdir = state_dir()
+    prev = load_state(sdir)
+    cpu, high_since_prev, then = compute_cpu(procs, prev, now, clk_tck)
+
+    categories = {k: {"key": k, "name": n, "icon": ic, "private_kb": 0, "procs": 0}
+                  for k, n, ic in CATEGORY_META}
+    for pid, info in procs.items():
+        c = categories[cats[pid]]
+        c["private_kb"] += info["private_pages"] * page_kb
+        c["procs"] += 1
+
+    ram_alert_kb = ram_alert_mb * 1024
+    new_state = {}
+    alert_pids = []
+    for pid, info in procs.items():
+        pct = cpu.get(pid)
+        since = 0
+        if pct is not None and pct >= cpu_alert:
+            # The scan just finished averaged above the line over [then, now],
+            # so the process has been hot since `then` at the latest.
+            since = high_since_prev.get(pid, then)
+            if now - since >= CPU_SUSTAIN_SEC:
+                alert_pids.append((pid, "cpu"))
+                new_state[pid] = (info["starttime"], info["ticks"], since)
+                continue
+        if info["private_pages"] * page_kb >= ram_alert_kb:
+            alert_pids.append((pid, "ram"))
+        new_state[pid] = (info["starttime"], info["ticks"], since)
+    save_state(sdir, now, new_state)
+
+    guarded = protected_pids(procs, os.getppid()) | {me}
+    my_uid = os.getuid()
+
+    def describe(pid):
+        info = procs[pid]
+        return {
             "pid": pid,
-            "comm": comm,
-            "cmd": args[:60],
-            "cpu": cpu,
-            "rss_kb": rss,
-            "time": time_str,
-            "category": cat
+            "starttime": info["starttime"],
+            "comm": plain(info["comm"], COMM_LIMIT),
+            "cmd": plain(read_cmdline(pid), CMD_LIMIT),
+            "cpu": cpu.get(pid, -1),
+            "private_kb": info["private_pages"] * page_kb,
+            "category": cats[pid],
+            "killable": is_killable(pid, info, guarded, my_uid),
         }
-        all_procs.append(proc_info)
 
-        # Anomaly detection:
-        # 1. High CPU (>70% sustained, ignoring transient diagnostic tools)
-        if cpu >= 70.0 and pid != os.getpid() and comm_lower not in ["ps", "task-health-ctl", "python", "python3", "top"]:
-            alerts.append({
-                "type": "high-cpu",
-                "pid": pid,
-                "comm": comm,
-                "title": f"High CPU ({cpu}%): {comm}",
-                "detail": f"PID {pid} burning {cpu}% CPU (time {time_str})",
-                "cpu": cpu,
-                "rss_kb": rss
-            })
-        # 2. Huge single process memory (> 1.8 GB)
-        elif rss >= 1800 * 1024:
-            alerts.append({
-                "type": "high-ram",
-                "pid": pid,
-                "comm": comm,
-                "title": f"High RAM ({rss//1024} MB): {comm}",
-                "detail": f"PID {pid} consuming {rss//1024} MB of RAM",
-                "cpu": cpu,
-                "rss_kb": rss
-            })
+    top = sorted(procs, key=lambda p: procs[p]["private_pages"], reverse=True)[:TOP_LIMIT]
 
-    # Sort processes by RSS to show top 5
-    all_procs.sort(key=lambda p: p["rss_kb"], reverse=True)
-    top_procs = all_procs[:5]
+    # Hottest first, and the biggest memory holders after them.
+    alert_pids.sort(key=lambda a: (a[1] != "cpu", -(cpu.get(a[0]) or 0),
+                                   -procs[a[0]]["private_pages"]))
+    alerts = []
+    for pid, kind in alert_pids[:ALERT_LIMIT]:
+        d = describe(pid)
+        d["type"] = "high-cpu" if kind == "cpu" else "high-ram"
+        alerts.append(d)
 
-    # Convert categories dict to list sorted by memory
-    cat_list = list(categories.values())
-    cat_list.sort(key=lambda c: c["rss_kb"], reverse=True)
-
-    result = {
-        "mem": mem,
-        "zram": zram,
+    cat_list = sorted(categories.values(), key=lambda c: c["private_kb"], reverse=True)
+    out = {
         "categories": cat_list,
         "alerts": alerts,
-        "topProcs": top_procs
+        "topProcs": [describe(p) for p in top],
+        "processCount": len(procs),
+        "cpuReady": then is not None,
     }
-    print(json.dumps(result))
+    emit(out)
 
-def cmd_kill(pid_str):
+
+def fail(message):
+    emit({"ok": False, "message": message})
+    sys.exit(1)
+
+
+def cmd_kill(args):
+    if len(args) < 2:
+        fail("usage: task-health-ctl kill <pid> <starttime>")
     try:
-        pid = int(pid_str)
-        # Never allow killing PID 1 or self
-        if pid <= 1 or pid == os.getpid():
-            print("Error: Invalid PID", file=sys.stderr)
-            sys.exit(1)
-        os.kill(pid, 15) # SIGTERM
-        print(f"Terminated PID {pid}")
-    except Exception as e:
-        print(f"Failed to kill {pid_str}: {e}", file=sys.stderr)
-        sys.exit(1)
+        pid = int(args[0])
+        starttime = int(args[1])
+    except ValueError:
+        fail("invalid pid or start time")
+    if pid <= 1 or pid == os.getpid():
+        fail("refusing to terminate that process")
 
-def main():
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "stats"
+    stat_text = read_text(f"{PROC}/{pid}/stat", 1024)
+    st = parse_stat(stat_text) if stat_text else None
+    if st is None:
+        fail("process already exited")
+    comm, _, _, actual_start, is_kthread = st
+    if is_kthread:
+        fail("refusing to terminate a kernel thread")
+    if actual_start != starttime:
+        fail("PID now belongs to a different process; nothing was sent")
+
+    # The ancestry walk needs ppids for the chain only, so read just that.
+    chain = {}
+    cur = os.getppid()
+    for _ in range(64):
+        t = read_text(f"{PROC}/{cur}/stat", 1024)
+        s = parse_stat(t) if t else None
+        if s is None:
+            break
+        chain[cur] = {"ppid": s[1]}
+        if s[1] <= 0:
+            break
+        cur = s[1]
+    if pid in chain or comm.lower() in PROTECTED_COMMS:
+        fail(f"{plain(comm, COMM_LIMIT)} is part of the desktop session; not terminating it")
+    if owner_uid(pid) != os.getuid():
+        fail("process belongs to another user")
+
+    try:
+        os.kill(pid, SIGTERM)
+    except ProcessLookupError:
+        fail("process already exited")
+    except PermissionError:
+        fail("permission denied")
+    emit({"ok": True, "message": f"Sent SIGTERM to {plain(comm, COMM_LIMIT)} ({pid})"})
+
+
+def be_gentle():
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("1000")
+    except OSError:
+        pass
+
+
+def main(argv):
+    be_gentle()
+    cmd = argv[1] if len(argv) > 1 else "stats"
     if cmd == "stats":
-        cmd_stats()
+        cmd_stats(argv[2:])
     elif cmd == "kill":
-        if len(sys.argv) < 3:
-            print("Usage: task-health-ctl kill <pid>", file=sys.stderr)
-            sys.exit(1)
-        cmd_kill(sys.argv[2])
+        cmd_kill(argv[2:])
     else:
-        print(f"Unknown command: {cmd}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"unknown command: {plain(cmd, 32)}")
+
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv)

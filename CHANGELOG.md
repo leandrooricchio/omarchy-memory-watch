@@ -1,0 +1,22 @@
+# Changelog
+
+## 1.0.0 - 2026-12-01
+
+First public release.
+
+- RAM and memory pressure (PSI) in the bar, read straight from `/proc` with
+  no process started.
+- Memory grouped by owner (browsers, AI agents, dev tools and services,
+  desktop session, everything else). Apps own the processes they start, and
+  private memory is counted, so shared pages are not counted twice.
+- Top processes by memory, with CPU measured between scans.
+- Alerts for a process that stays above the CPU threshold for 15 seconds or
+  holds more than the memory threshold. Both thresholds are configurable.
+- Terminate with confirmation (starts on Cancel). PID reuse is checked by
+  start time, and the desktop session and other users' processes are
+  refused.
+- Low overhead by design: the `/proc` helper has no `ps`, scans every 30 s
+  with the popup closed (configurable, or off) and every 3 s while it is
+  open, uses one scanner across all monitors, lowers its own priority,
+  raises its own OOM score, and is abandoned if a scan stalls.
+- Every displayed string is plain text.

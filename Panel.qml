@@ -5,6 +5,10 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
+// Every Text here sets textFormat: Text.PlainText. Process names and command
+// lines are chosen by whoever started the process, so they are untrusted: a
+// process named `<img src=…>` must be shown as those characters, never
+// rendered.
 Panel {
   id: root
   moduleName: "leandro.task-health"
@@ -13,13 +17,16 @@ Panel {
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
 
-  property var mem: ({ total_kb: 0, avail_kb: 0, free_kb: 0, cached_kb: 0, used_kb: 0, used_pct: 0 })
-  property var zram: ({ data_kb: 0, compr_kb: 0, ratio: 1.0 })
-  property var categories: []
-  property var alerts: []
-  property var topProcs: []
-  property string statsError: ""
-  property string actionMessage: ""
+  readonly property var mem: hostWidget ? hostWidget.mem : ({ total_kb: 0, avail_kb: 0, used_kb: 0, used_pct: 0, swap_total_kb: 0, swap_used_kb: 0 })
+  readonly property var psi: hostWidget ? hostWidget.psi : ({ some10: -1, full10: -1 })
+  readonly property var categories: hostWidget ? hostWidget.categories : []
+  readonly property var alerts: hostWidget ? hostWidget.alerts : []
+  readonly property var topProcs: hostWidget ? hostWidget.topProcs : []
+  readonly property bool hasScan: hostWidget ? hostWidget.hasScan : false
+  readonly property string statsError: hostWidget ? hostWidget.statsError : ""
+  readonly property string actionMessage: hostWidget ? hostWidget.actionMessage : ""
+  readonly property bool actionOk: hostWidget ? hostWidget.actionOk : true
+  readonly property string pressure: hostWidget ? hostWidget.pressure : "unknown"
 
   readonly property int alertCount: root.alerts ? root.alerts.length : 0
 
@@ -28,12 +35,19 @@ Panel {
   readonly property color faint: Qt.darker(foreground, 1.7)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
+  // The process the confirm dialog is asking about.
+  property bool confirmOpened: false
+  property int confirmPid: 0
+  property string confirmStart: ""
+  property string confirmName: ""
+
   function open() {
     root.controller.show()
     Qt.callLater(function() { if (root.opened) keyCatcher.forceActiveFocus() })
   }
 
   function close() {
+    root.cancelKill()
     root.controller.hide()
   }
 
@@ -46,8 +60,39 @@ Panel {
     if (root.hostWidget) root.hostWidget.refresh()
   }
 
-  function killPid(pid) {
-    if (root.hostWidget) root.hostWidget.killPid(pid)
+  function askKill(proc) {
+    if (!proc || !proc.killable) return
+    root.confirmPid = proc.pid
+    root.confirmStart = String(proc.starttime)
+    root.confirmName = Model.plain(proc.comm, 40)
+    root.confirmOpened = true
+  }
+
+  function cancelKill() {
+    root.confirmOpened = false
+    root.confirmPid = 0
+    root.confirmStart = ""
+    root.confirmName = ""
+  }
+
+  function confirmKill() {
+    var pid = root.confirmPid
+    var start = root.confirmStart
+    root.cancelKill()
+    if (pid > 1 && root.hostWidget) root.hostWidget.killProcess(pid, start)
+  }
+
+  onConfirmOpenedChanged: {
+    if (root.confirmOpened) Qt.callLater(function() { if (root.confirmOpened) confirmKeys.forceActiveFocus() })
+    else Qt.callLater(function() { if (root.opened) keyCatcher.forceActiveFocus() })
+  }
+
+  function pressureText() {
+    if (!root.psi || root.psi.some10 < 0) return ""
+    var pct = root.psi.some10.toFixed(1) + "%"
+    if (root.pressure === "severe") return "Memory pressure: severe. Tasks stalled " + pct + " of the last 10 s"
+    if (root.pressure === "elevated") return "Memory pressure: elevated. Tasks stalled " + pct + " of the last 10 s"
+    return "Memory pressure: none (" + pct + ")"
   }
 
   KeyboardPanel {
@@ -57,13 +102,17 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(420))
+    contentWidth: panel.fittedContentWidth(Style.space(440))
     contentHeight: panel.fittedContentHeight(contentColumn.implicitHeight, Style.space(680))
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      blocked: root.confirmOpened
       onCloseRequested: root.close()
+      onTextKey: function(text, modifiers) {
+        if (text === "r") root.refresh()
+      }
 
       Flickable {
         id: scrollArea
@@ -81,19 +130,19 @@ Panel {
           width: scrollArea.width
           spacing: Style.spacing.panelGap
 
-          // HERO HEADER
           PanelHero {
             title: "Task Health"
             meta: (root.mem && root.mem.total_kb > 0)
-              ? (Model.formatBytes(root.mem.used_kb) + " Used · " + Model.formatBytes(root.mem.avail_kb) + " Free")
-              : "Diagnostics"
+              ? (Model.formatBytes(root.mem.used_kb) + " used · " + Model.formatBytes(root.mem.avail_kb) + " available")
+              : "Reading memory…"
             foreground: root.foreground
             fontFamily: root.fontFamily
 
             iconComponent: Component {
               Text {
-                text: root.alertCount > 0 ? "󰀦" : "󰘚"
-                color: root.alertCount > 0 ? Color.urgent : Color.accent
+                textFormat: Text.PlainText
+                text: root.hostWidget && root.hostWidget.unhealthy ? "󰀦" : "󰘚"
+                color: root.hostWidget && root.hostWidget.unhealthy ? Color.urgent : Color.accent
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.display
               }
@@ -102,7 +151,7 @@ Panel {
             trailingControl: Component {
               PanelActionButton {
                 iconText: "󰑐"
-                tooltipText: "Refresh now"
+                tooltipText: "Refresh now (r)"
                 foreground: root.foreground
                 hoverColor: Color.accent
                 fontFamily: root.fontFamily
@@ -111,7 +160,7 @@ Panel {
             }
           }
 
-          // MEMORY GAUGE BAR
+          // MEMORY GAUGE
           Column {
             width: parent.width
             spacing: Style.spacing.xs
@@ -123,7 +172,7 @@ Panel {
               color: Util.alpha(root.foreground, 0.12)
 
               Rectangle {
-                width: parent.width * (root.mem && root.mem.used_pct ? (root.mem.used_pct / 100.0) : 0)
+                width: parent.width * Model.clamp((root.mem && root.mem.used_pct ? root.mem.used_pct : 0) / 100.0, 0, 1)
                 height: parent.height
                 radius: parent.radius
                 color: (root.mem && root.mem.used_pct > 85) ? Color.urgent : Color.accent
@@ -140,8 +189,9 @@ Panel {
 
               Text {
                 id: usedText
+                textFormat: Text.PlainText
                 anchors.left: parent.left
-                text: "Used: " + (root.mem ? (Model.formatBytes(root.mem.used_kb) + " (" + root.mem.used_pct + "%)") : "0 B")
+                text: "Used " + Model.formatBytes(root.mem ? root.mem.used_kb : 0) + " (" + (root.mem ? root.mem.used_pct : 0) + "%)"
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -149,8 +199,9 @@ Panel {
               }
 
               Text {
+                textFormat: Text.PlainText
                 anchors.right: parent.right
-                text: "Available: " + (root.mem ? Model.formatBytes(root.mem.avail_kb) : "0 B")
+                text: "Total " + Model.formatBytes(root.mem ? root.mem.total_kb : 0)
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -159,25 +210,41 @@ Panel {
             }
 
             Text {
-              visible: root.zram && root.zram.data_kb > 0
-              text: "zRAM Swap: " + Model.formatBytes(root.zram.data_kb) + " compressed to " + Model.formatBytes(root.zram.compr_kb) + " (~" + root.zram.ratio + "x ratio)"
+              textFormat: Text.PlainText
+              visible: root.mem && root.mem.swap_total_kb > 0
+              text: "Swap " + Model.formatBytes(root.mem ? root.mem.swap_used_kb : 0) + " of " + Model.formatBytes(root.mem ? root.mem.swap_total_kb : 0)
               color: root.faint
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: text !== ""
+              text: root.pressureText()
+              color: root.pressure === "severe" || root.pressure === "elevated" ? Color.urgent : root.faint
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: root.pressure === "severe"
+              width: parent.width
+              wrapMode: Text.WordWrap
+            }
           }
 
-          // ACTION MESSAGE BANNER
+          // STATUS LINE (action result or scan error)
           Text {
-            visible: root.actionMessage !== ""
-            text: root.actionMessage
-            color: Color.accent
+            textFormat: Text.PlainText
+            visible: text !== ""
+            text: root.actionMessage !== "" ? root.actionMessage : root.statsError
+            color: root.actionMessage !== "" && root.actionOk ? Color.accent : Color.urgent
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             font.bold: true
+            width: parent.width
+            wrapMode: Text.WordWrap
           }
 
-          // ACTIVE ANOMALY ALERTS
+          // ALERTS
           Column {
             visible: root.alertCount > 0
             width: parent.width
@@ -186,7 +253,7 @@ Panel {
             PanelSeparator { foreground: root.foreground }
 
             PanelSectionHeader {
-              text: "ACTIVE ALERTS (" + root.alertCount + ")"
+              text: "ALERTS (" + root.alertCount + ")"
               foreground: root.foreground
               fontFamily: root.fontFamily
             }
@@ -197,37 +264,48 @@ Panel {
               delegate: Rectangle {
                 id: alertCard
                 required property var modelData
-                width: parent.width
+                width: parent ? parent.width : 0
                 implicitHeight: alertRow.implicitHeight + Style.spacing.md
                 radius: Style.cornerRadius
                 color: Util.alpha(Color.urgent, 0.12)
                 border.color: Color.urgent
                 border.width: 1
 
-                Row {
+                Item {
                   id: alertRow
                   anchors.left: parent.left
                   anchors.right: parent.right
                   anchors.leftMargin: Style.spacing.rowPaddingX
                   anchors.rightMargin: Style.spacing.rowPaddingX
                   anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.spacing.sm
+                  implicitHeight: Math.max(alertLabels.implicitHeight, alertKill.height)
 
                   Text {
+                    id: alertIcon
+                    textFormat: Text.PlainText
                     text: "󰀦"
                     color: Color.urgent
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.title
+                    anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                   }
 
                   Column {
+                    id: alertLabels
+                    anchors.left: alertIcon.right
+                    anchors.leftMargin: Style.spacing.sm
+                    anchors.right: alertKill.visible ? alertKill.left : parent.right
+                    anchors.rightMargin: Style.spacing.sm
                     anchors.verticalCenter: parent.verticalCenter
-                    width: alertRow.width - Style.space(90)
                     spacing: Style.spacing.xxs
 
                     Text {
-                      text: alertCard.modelData.title
+                      textFormat: Text.PlainText
+                      text: (alertCard.modelData.type === "high-cpu"
+                        ? "High CPU (" + Model.cpuLabel(alertCard.modelData.cpu).slice(4) + "): "
+                        : "High memory (" + Model.formatBytes(alertCard.modelData.private_kb) + "): ")
+                        + alertCard.modelData.comm
                       color: root.foreground
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -237,7 +315,8 @@ Panel {
                     }
 
                     Text {
-                      text: alertCard.modelData.detail
+                      textFormat: Text.PlainText
+                      text: "PID " + alertCard.modelData.pid + (alertCard.modelData.cmd ? " · " + alertCard.modelData.cmd : "")
                       color: root.faint
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption
@@ -247,26 +326,38 @@ Panel {
                   }
 
                   PanelActionButton {
+                    id: alertKill
+                    visible: alertCard.modelData.killable === true
+                    anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     iconText: "󰆴"
-                    tooltipText: "Kill PID " + alertCard.modelData.pid
+                    tooltipText: "Terminate PID " + alertCard.modelData.pid
                     foreground: Color.urgent
                     hoverColor: Color.urgent
                     fontFamily: root.fontFamily
-                    onClicked: root.killPid(alertCard.modelData.pid)
+                    onClicked: root.askKill(alertCard.modelData)
                   }
                 }
               }
             }
           }
 
-          // CATEGORIZED MEMORY
+          // MEMORY BY CATEGORY
           PanelSeparator { foreground: root.foreground }
 
           PanelSectionHeader {
-            text: "CATEGORIZED MEMORY"
+            text: "MEMORY BY CATEGORY"
             foreground: root.foreground
             fontFamily: root.fontFamily
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            visible: !root.hasScan
+            text: root.statsError !== "" ? root.statsError : "Scanning processes…"
+            color: root.faint
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
           }
 
           Column {
@@ -276,88 +367,75 @@ Panel {
             Repeater {
               model: root.categories
 
-              delegate: CursorSurface {
-                id: catSurface
+              delegate: Item {
+                id: catItem
                 required property var modelData
                 width: parent ? parent.width : 0
-                implicitHeight: catRow.implicitHeight + Style.spacing.md
-                radius: Style.cornerRadius
-                hasCursor: catMouse.containsMouse
-                foreground: root.foreground
-                accent: Color.accent
+                implicitHeight: catLabels.implicitHeight + Style.spacing.sm
 
-                MouseArea {
-                  id: catMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
+                Text {
+                  id: catIcon
+                  textFormat: Text.PlainText
+                  text: catItem.modelData.icon
+                  color: Color.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.title
+                  anchors.left: parent.left
+                  anchors.leftMargin: Style.spacing.rowPaddingX
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Style.space(24)
                 }
 
-                Item {
-                  id: catRow
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.leftMargin: Style.spacing.rowPaddingX
-                  anchors.rightMargin: Style.spacing.rowPaddingX
+                Column {
+                  id: catLabels
+                  anchors.left: catIcon.right
+                  anchors.leftMargin: Style.spacing.xs
+                  anchors.right: catMem.left
+                  anchors.rightMargin: Style.spacing.sm
                   anchors.verticalCenter: parent.verticalCenter
-                  implicitHeight: catLabels.implicitHeight
+                  spacing: Style.spacing.xxs
 
                   Text {
-                    id: catIcon
-                    text: catSurface.modelData.icon
-                    color: Color.accent
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.title
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Style.space(24)
-                  }
-
-                  Column {
-                    id: catLabels
-                    anchors.left: catIcon.right
-                    anchors.leftMargin: Style.spacing.xs
-                    anchors.right: catMem.left
-                    anchors.rightMargin: Style.spacing.sm
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Style.spacing.xxs
-
-                    Text {
-                      text: catSurface.modelData.name
-                      color: root.foreground
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.bodySmall
-                      font.bold: true
-                      elide: Text.ElideRight
-                      width: parent.width
-                    }
-
-                    Text {
-                      text: catSurface.modelData.procs + " processes"
-                      color: root.faint
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                    }
-                  }
-
-                  Text {
-                    id: catMem
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Model.formatBytes(catSurface.modelData.rss_kb)
+                    textFormat: Text.PlainText
+                    text: catItem.modelData.name
                     color: root.foreground
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                     font.bold: true
+                    elide: Text.ElideRight
+                    width: parent.width
                   }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: catItem.modelData.procs + (catItem.modelData.procs === 1 ? " process" : " processes")
+                    color: root.faint
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+
+                Text {
+                  id: catMem
+                  textFormat: Text.PlainText
+                  anchors.right: parent.right
+                  anchors.rightMargin: Style.spacing.rowPaddingX
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: Model.formatBytes(catItem.modelData.private_kb)
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: true
                 }
               }
             }
           }
 
-          // TOP 5 PROCESSES
+          // TOP PROCESSES
           PanelSeparator { foreground: root.foreground }
 
           PanelSectionHeader {
-            text: "TOP 5 PROCESSES (RSS)"
+            text: "TOP PROCESSES BY MEMORY"
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
@@ -383,6 +461,7 @@ Panel {
                   id: procMouse
                   anchors.fill: parent
                   hoverEnabled: true
+                  acceptedButtons: Qt.NoButton
                 }
 
                 Item {
@@ -392,7 +471,7 @@ Panel {
                   anchors.leftMargin: Style.spacing.rowPaddingX
                   anchors.rightMargin: Style.spacing.rowPaddingX
                   anchors.verticalCenter: parent.verticalCenter
-                  implicitHeight: procLabels.implicitHeight
+                  implicitHeight: Math.max(procLabels.implicitHeight, procActions.implicitHeight)
 
                   Column {
                     id: procLabels
@@ -403,7 +482,8 @@ Panel {
                     spacing: Style.spacing.xxs
 
                     Text {
-                      text: procSurface.modelData.comm + " (PID " + procSurface.modelData.pid + ")"
+                      textFormat: Text.PlainText
+                      text: procSurface.modelData.comm + "  ·  PID " + procSurface.modelData.pid
                       color: root.foreground
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -413,7 +493,8 @@ Panel {
                     }
 
                     Text {
-                      text: "CPU " + procSurface.modelData.cpu + "% · " + procSurface.modelData.cmd
+                      textFormat: Text.PlainText
+                      text: Model.cpuLabel(procSurface.modelData.cpu) + (procSurface.modelData.cmd ? " · " + procSurface.modelData.cmd : "")
                       color: root.faint
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.caption
@@ -429,7 +510,8 @@ Panel {
                     spacing: Style.spacing.xs
 
                     Text {
-                      text: Model.formatBytes(procSurface.modelData.rss_kb)
+                      textFormat: Text.PlainText
+                      text: Model.formatBytes(procSurface.modelData.private_kb)
                       color: root.foreground
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -438,12 +520,16 @@ Panel {
                     }
 
                     PanelActionButton {
+                      // Desktop-session processes and other users' processes
+                      // get no button at all; the helper refuses them anyway.
+                      opacity: procSurface.modelData.killable === true ? 1 : 0
+                      enabled: procSurface.modelData.killable === true
                       iconText: "󰆴"
-                      tooltipText: "Kill PID " + procSurface.modelData.pid
+                      tooltipText: "Terminate PID " + procSurface.modelData.pid
                       foreground: root.dim
                       hoverColor: Color.urgent
                       fontFamily: root.fontFamily
-                      onClicked: root.killPid(procSurface.modelData.pid)
+                      onClicked: root.askKill(procSurface.modelData)
                     }
                   }
                 }
@@ -451,17 +537,41 @@ Panel {
             }
           }
 
-          // FOOTER HINT
           Text {
-            text: "Click alert to terminate · Esc to close"
+            textFormat: Text.PlainText
+            text: "Memory is private (anonymous) memory, so shared pages are not counted twice. Right-click the bar icon or press r to refresh · Esc closes"
             color: root.faint
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             width: parent.width
+            wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
           }
         }
       }
+    }
+
+    ConfirmDialog {
+      id: killConfirm
+      anchors.fill: parent
+      opened: root.confirmOpened
+      // Starts on Cancel: a stray Enter must never be what ends a process.
+      selectedIndex: 0
+      message: "Terminate " + root.confirmName + " (PID " + root.confirmPid + ")? It is sent SIGTERM and may lose unsaved work."
+      cancelText: "Cancel"
+      confirmText: "Terminate"
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      onCanceled: root.cancelKill()
+      onConfirmed: root.confirmKill()
+    }
+
+    Item {
+      id: confirmKeys
+      anchors.fill: parent
+      visible: root.confirmOpened
+      focus: root.confirmOpened
+      Keys.onPressed: function(event) { if (killConfirm.handleKey(event)) event.accepted = true }
     }
   }
 }

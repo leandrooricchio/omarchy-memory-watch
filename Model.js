@@ -1,11 +1,19 @@
-// Model.js - Helper and formatting utilities for Task Health
+// Model.js - pure helpers for Task Health. No QML imports, so the tests can
+// load it in node.
 
+// kB in, human units out (binary, as the kernel reports them).
 function formatBytes(kb) {
   if (typeof kb !== "number" || isNaN(kb) || kb <= 0) return "0 B"
-  var bytes = kb * 1024
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KiB"
-  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MiB"
-  return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GiB"
+  if (kb < 1024) return kb.toFixed(0) + " KiB"
+  if (kb < 1024 * 1024) return (kb / 1024).toFixed(1) + " MiB"
+  return (kb / (1024 * 1024)).toFixed(2) + " GiB"
+}
+
+// Short form for the bar, where every character is width.
+function formatBytesShort(kb) {
+  if (typeof kb !== "number" || isNaN(kb) || kb <= 0) return "0M"
+  if (kb < 1024 * 1024) return Math.round(kb / 1024) + "M"
+  return (kb / (1024 * 1024)).toFixed(1) + "G"
 }
 
 function formatPercent(pct) {
@@ -17,10 +25,95 @@ function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val))
 }
 
+// /proc/meminfo text -> numbers in kB. "Used" is what the kernel says cannot
+// be reclaimed without swapping (MemTotal - MemAvailable), the same figure
+// free(1) and btop show.
+function parseMeminfo(text) {
+  var m = {}
+  var lines = String(text || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var match = /^([A-Za-z0-9_()]+):\s+(\d+)/.exec(lines[i])
+    if (match) m[match[1]] = Number(match[2])
+  }
+  var total = m.MemTotal || 0
+  var avail = m.MemAvailable !== undefined ? m.MemAvailable : (m.MemFree || 0)
+  var used = Math.max(0, total - avail)
+  var swapTotal = m.SwapTotal || 0
+  var swapUsed = Math.max(0, swapTotal - (m.SwapFree || 0))
+  return {
+    total_kb: total,
+    avail_kb: avail,
+    used_kb: used,
+    used_pct: total > 0 ? Math.round(used / total * 1000) / 10 : 0,
+    swap_total_kb: swapTotal,
+    swap_used_kb: swapUsed
+  }
+}
+
+// /proc/pressure/memory text -> share of the last 10 s in which some task
+// was stalled waiting for memory. Missing PSI (an old kernel, or PSI turned
+// off) reads as -1 so the UI can hide the line instead of claiming 0.
+function parsePsi(text) {
+  var out = { some10: -1, full10: -1 }
+  var lines = String(text || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var match = /^(some|full)\s.*\bavg10=([\d.]+)/.exec(lines[i])
+    if (!match) continue
+    if (match[1] === "some") out.some10 = Number(match[2])
+    else out.full10 = Number(match[2])
+  }
+  return out
+}
+
+// How the kernel's stall figure reads to a person. Thresholds follow the
+// usual reading of memory PSI: a few percent is a machine starting to swap,
+// tens of percent is one that feels frozen.
+function pressureLevel(some10) {
+  if (typeof some10 !== "number" || some10 < 0) return "unknown"
+  if (some10 >= 20) return "severe"
+  if (some10 >= 5) return "elevated"
+  return "ok"
+}
+
+// Neutralize text before it reaches a component whose Text format the plugin
+// cannot set (tooltips, dialogs): no markup-shaped tags, no control
+// characters, bounded length. The plugin's own Text items also set
+// textFormat: Text.PlainText; this is the second line.
+function plain(text, limit) {
+  var src = String(text === undefined || text === null ? "" : text)
+  // A character loop rather than a regex class: QML's JS engine rejects
+  // line-separator escapes inside a regex literal.
+  var out = ""
+  for (var i = 0; i < src.length; i++) {
+    var c = src.charCodeAt(i)
+    var ch = src.charAt(i)
+    if (c < 0x20 || (c >= 0x7f && c < 0xa0) || c === 0x2028 || c === 0x2029) out += " "
+    else if (ch === "<") out += "‹"
+    else if (ch === ">") out += "›"
+    else if (ch === "&") out += "＆"
+    else out += ch
+  }
+  var s = out.replace(/\s+/g, " ").trim()
+  var max = typeof limit === "number" && limit > 0 ? limit : 120
+  if (s.length > max) s = s.slice(0, max - 1) + "…"
+  return s
+}
+
+function cpuLabel(cpu) {
+  if (typeof cpu !== "number" || cpu < 0) return "CPU …"
+  return "CPU " + (cpu >= 100 ? cpu.toFixed(0) : cpu.toFixed(1)) + "%"
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     formatBytes: formatBytes,
+    formatBytesShort: formatBytesShort,
     formatPercent: formatPercent,
-    clamp: clamp
+    clamp: clamp,
+    parseMeminfo: parseMeminfo,
+    parsePsi: parsePsi,
+    pressureLevel: pressureLevel,
+    plain: plain,
+    cpuLabel: cpuLabel
   }
 }
