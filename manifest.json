@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.leandrooricchio.memory-watch",
   "name": "Memory Watch",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "Leandro Oricchio",
   "license": "MIT",
   "description": "A system health monitor that costs the machine almost nothing: RAM and memory pressure in the bar read straight from /proc, memory grouped by what owns it (browsers, AI agents, dev tools, desktop), and alerts for processes that stay hot or grow huge, with a confirmed terminate that never touches your desktop session. English and Brazilian Portuguese. No privileges, no network, nothing written to disk.",

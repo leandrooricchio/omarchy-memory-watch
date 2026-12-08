@@ -470,6 +470,16 @@ def fail(code, message, name="", pid=0):
     sys.exit(1)
 
 
+def open_pidfd(pid):
+    return os.pidfd_open(pid)
+
+
+def send_term(pidfd):
+    # signal is imported here, not at the top: only a terminate pays for it.
+    import signal
+    signal.pidfd_send_signal(pidfd, SIGTERM)
+
+
 def cmd_kill(args):
     if len(args) < 2:
         fail("usage", "usage: memory-watch-ctl kill <pid> <starttime>")
@@ -480,6 +490,18 @@ def cmd_kill(args):
         fail("invalid", "invalid pid or start time")
     if pid <= 1 or pid == os.getpid():
         fail("refused", "refusing to terminate that process", "", pid)
+
+    # Pin the process first, then confirm its identity. A pidfd refers to the
+    # process that held the PID when it was opened, never to a later holder of
+    # the number, so the start time read below proves the pidfd is the
+    # confirmed process, and the signal goes through that pidfd: if it exits
+    # and the PID is reused while the checks run, nothing reaches the new one.
+    try:
+        pidfd = open_pidfd(pid)
+    except ProcessLookupError:
+        fail("gone", "process already exited", "", pid)
+    except OSError:
+        fail("denied", "cannot open a pidfd for that process; nothing was sent", "", pid)
 
     stat_text = read_text(f"{PROC}/{pid}/stat", 1024)
     st = parse_stat(stat_text) if stat_text else None
@@ -510,11 +532,13 @@ def cmd_kill(args):
         fail("other-user", "process belongs to another user", name, pid)
 
     try:
-        os.kill(pid, SIGTERM)
+        send_term(pidfd)
     except ProcessLookupError:
         fail("gone", "process already exited", name, pid)
     except PermissionError:
         fail("denied", "permission denied", name, pid)
+    finally:
+        os.close(pidfd)
     emit({"ok": True, "code": "sent", "message": f"Sent SIGTERM to {name} ({pid})", "name": name, "pid": pid})
 
 

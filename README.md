@@ -36,9 +36,10 @@ actually in trouble?*
   set it off. A single process holding more than the memory threshold is
   flagged too.
 - **Terminate safely.** Every terminate asks first, with the dialog on
-  *Cancel*. The helper re-checks that the PID still belongs to the same
-  process (a reused PID is never signalled), sends `SIGTERM` (not `SIGKILL`),
-  and refuses your desktop session outright: Hyprland, the shell, PipeWire,
+  *Cancel*. The helper pins the process with a pidfd, confirms through its
+  start time that it is the one you confirmed, and sends `SIGTERM` (not
+  `SIGKILL`) through that pidfd, so a reused PID is never signalled. It
+  refuses your desktop session outright: Hyprland, the shell, PipeWire,
   systemd, D-Bus and so on have no terminate button at all. Other users'
   processes are left alone too.
 

@@ -315,9 +315,49 @@ class TestAlertOrder(CtlTestCase):
 
 
 class TestKill(CtlTestCase):
+    FAKE_PIDFD = 777
+
+    def setUp(self):
+        super().setUp()
+        # A fake /proc has no real processes to pin: hand out a marker fd and
+        # record what is opened and signalled, and in what order.
+        self.events = []
+
+        def open_pidfd(pid):
+            if not os.path.isdir(os.path.join(self.proc_root, str(pid))):
+                raise ProcessLookupError(pid)
+            self.events.append(("open", pid))
+            return self.FAKE_PIDFD
+
+        real_read = self.ctl.read_text
+
+        def read_text(path, limit):
+            self.events.append(("read", path))
+            return real_read(path, limit)
+
+        for name, fn in (("open_pidfd", open_pidfd), ("read_text", read_text)):
+            patcher = mock.patch.object(self.ctl, name, fn)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # Record closing the marker fd; any other fd is closed for real.
+        self.closed = []
+        real_close = os.close
+
+        def close(fd):
+            if fd == self.FAKE_PIDFD:
+                self.closed.append(fd)
+            else:
+                real_close(fd)
+
+        closer = mock.patch.object(self.ctl.os, "close", close)
+        closer.start()
+        self.addCleanup(closer.stop)
+
     def kill(self, pid, start):
-        with mock.patch.object(self.ctl.os, "kill") as k:
+        with mock.patch.object(self.ctl, "send_term") as k, \
+                mock.patch.object(self.ctl.os, "kill") as raw_kill:
             code, out = self.run_ctl("kill", str(pid), str(start))
+        raw_kill.assert_not_called()
         return code, out, k
 
     def test_terminates_matching_process(self):
@@ -326,7 +366,28 @@ class TestKill(CtlTestCase):
         self.assertEqual(code, 0)
         self.assertTrue(out["ok"])
         self.assertEqual((out["code"], out["name"], out["pid"]), ("sent", "spin", 10))
-        k.assert_called_once_with(10, 15)
+        k.assert_called_once_with(self.FAKE_PIDFD)
+        self.assertEqual(self.closed, [self.FAKE_PIDFD])
+
+    def test_pins_process_before_confirming_identity(self):
+        # The start time must be read after the pidfd is open, so the match
+        # proves the pidfd is the confirmed process.
+        self.fake.add(10, "spin", 1, start=5)
+        self.kill(10, 5)
+        stat = os.path.join(self.proc_root, "10", "stat")
+        order = [e for e in self.events if e == ("open", 10) or e == ("read", stat)]
+        self.assertEqual(order[:2], [("open", 10), ("read", stat)])
+
+    def test_process_exiting_before_signal_sends_nothing_elsewhere(self):
+        # The pinned process exits during the checks: the signal through its
+        # pidfd fails, and no PID-based signal is tried instead.
+        self.fake.add(10, "spin", 1, start=5)
+        with mock.patch.object(self.ctl, "send_term", side_effect=ProcessLookupError), \
+                mock.patch.object(self.ctl.os, "kill") as raw_kill:
+            code, out = self.run_ctl("kill", "10", "5")
+        self.assertEqual(code, 1)
+        self.assertEqual(out["code"], "gone")
+        raw_kill.assert_not_called()
 
     def test_refuses_reused_pid(self):
         self.fake.add(10, "spin", 1, start=6)
@@ -353,7 +414,7 @@ class TestKill(CtlTestCase):
 
     def test_refuses_pid_one_and_garbage(self):
         for args in (("1", "1"), ("abc", "1"), ("10",)):
-            with mock.patch.object(self.ctl.os, "kill") as k:
+            with mock.patch.object(self.ctl, "send_term") as k:
                 code, out = self.run_ctl("kill", *args)
             self.assertEqual(code, 1)
             k.assert_not_called()
@@ -385,6 +446,38 @@ class TestRealProc(unittest.TestCase):
         data = json.loads(out.stdout)
         self.assertGreater(data["processCount"], 0)
         self.assertEqual(len(data["categories"]), 5)
+
+    def test_terminates_a_real_process_through_its_pidfd(self):
+        import subprocess
+        child = subprocess.Popen(["sleep", "60"])
+        try:
+            with open(f"/proc/{child.pid}/stat") as f:
+                start = f.read().rsplit(")", 1)[1].split()[19]
+            env = dict(os.environ)
+            env.pop("PROC_ROOT", None)
+            out = subprocess.run([CTL, "kill", str(child.pid), start],
+                                 capture_output=True, env=env, timeout=30)
+            data = json.loads(out.stdout)
+            self.assertEqual(data["code"], "sent", data)
+            self.assertEqual(child.wait(timeout=10), -15)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+    def test_wrong_start_time_leaves_a_real_process_alone(self):
+        import subprocess
+        child = subprocess.Popen(["sleep", "60"])
+        try:
+            env = dict(os.environ)
+            env.pop("PROC_ROOT", None)
+            out = subprocess.run([CTL, "kill", str(child.pid), "1"],
+                                 capture_output=True, env=env, timeout=30)
+            self.assertEqual(json.loads(out.stdout)["code"], "reused")
+            self.assertIsNone(child.poll())
+        finally:
+            child.kill()
+            child.wait()
 
 
 if __name__ == "__main__":

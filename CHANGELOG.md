@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1 - 2026-12-08
+
+- Terminate is bound to the confirmed process: the helper opens a pidfd
+  first, checks the start time after that, and sends `SIGTERM` through the
+  pidfd instead of the numeric PID. If the process exits and its PID is
+  reused while the checks run, the new process is never signalled.
+
 ## 2.0.0 - 2026-12-01
 
 - Renamed from Task Health to **Memory Watch**. The plugin id is now
