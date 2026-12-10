@@ -330,7 +330,14 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: (root.unhealthy ? "󰀦 " : "󰘚 ") + (root.mem && root.mem.total_kb > 0 ? Model.formatBytesShort(root.mem.used_kb, root.fmt.num) : "RAM")
+    // A bar on the left or right edge is only a few characters wide, so there
+    // the figure goes under the icon, in its compact form.
+    text: {
+      var icon = root.unhealthy ? "󰀦" : "󰘚"
+      var known = root.mem && root.mem.total_kb > 0
+      if (root.vertical) return icon + "\n" + (known ? Model.formatBytesCompact(root.mem.used_kb, root.fmt.num) : "RAM")
+      return icon + " " + (known ? Model.formatBytesShort(root.mem.used_kb, root.fmt.num) : "RAM")
+    }
     fontSize: Style.font.bodySmall
     active: root.unhealthy
     dimmed: false

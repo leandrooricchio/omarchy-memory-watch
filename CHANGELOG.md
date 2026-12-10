@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2 - 2026-12-09
+
+- Qt 6.12 (Omarchy 4.5 and later): the popup names Omarchy's colors as
+  `Commons.Color`, since QtQuick now has a `Color` type of its own.
+- On a bar at the left or right edge, the memory figure sits under the icon
+  in a compact form (`9.4G`, `12G`) instead of running off the bar.
+
 ## 2.0.1 - 2026-12-08
 
 - Terminate is bound to the confirmed process: the helper opens a pidfd
