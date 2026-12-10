@@ -24,6 +24,15 @@ function formatBytesShort(kb, num) {
   return fixed(kb / (1024 * 1024), 1, num) + "G"
 }
 
+// At most four characters, for a vertical bar: "512M", "9.4G", "12G", "128G".
+function formatBytesCompact(kb, num) {
+  if (typeof kb !== "number" || isNaN(kb) || kb <= 0) return "0M"
+  var mb = Math.round(kb / 1024)
+  if (mb < 1000) return fixed(mb, 0, num) + "M"
+  var gb = kb / (1024 * 1024)
+  return fixed(gb, gb < 9.95 ? 1 : 0, num) + "G"
+}
+
 function formatPercent(pct, num) {
   if (typeof pct !== "number" || isNaN(pct)) return "0%"
   return fixed(pct, 1, num) + "%"
@@ -132,6 +141,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     formatBytes: formatBytes,
     formatBytesShort: formatBytesShort,
+    formatBytesCompact: formatBytesCompact,
     formatPercent: formatPercent,
     clamp: clamp,
     fill: fill,

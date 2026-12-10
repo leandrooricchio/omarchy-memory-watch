@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -30,10 +31,10 @@ Panel {
 
   readonly property int alertCount: root.alerts ? root.alerts.length : 0
 
-  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   readonly property var num: hostWidget ? hostWidget.fmt.num : undefined
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property color faint: Qt.darker(foreground, 1.7)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -148,7 +149,7 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 text: root.hostWidget && root.hostWidget.unhealthy ? "󰀦" : "󰘚"
-                color: root.hostWidget && root.hostWidget.unhealthy ? Color.urgent : Color.accent
+                color: root.hostWidget && root.hostWidget.unhealthy ? Commons.Color.urgent : Commons.Color.accent
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.display
               }
@@ -159,7 +160,7 @@ Panel {
                 iconText: "󰑐"
                 tooltipText: strings.t("panel.refresh", "Refresh now (r)")
                 foreground: root.foreground
-                hoverColor: Color.accent
+                hoverColor: Commons.Color.accent
                 fontFamily: root.fontFamily
                 onClicked: root.refresh()
               }
@@ -181,7 +182,7 @@ Panel {
                 width: parent.width * Model.clamp((root.mem && root.mem.used_pct ? root.mem.used_pct : 0) / 100.0, 0, 1)
                 height: parent.height
                 radius: parent.radius
-                color: (root.mem && root.mem.used_pct > 85) ? Color.urgent : Color.accent
+                color: (root.mem && root.mem.used_pct > 85) ? Commons.Color.urgent : Commons.Color.accent
 
                 Behavior on width {
                   NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic }
@@ -228,7 +229,7 @@ Panel {
               textFormat: Text.PlainText
               visible: text !== ""
               text: root.pressureText()
-              color: root.pressure === "severe" || root.pressure === "elevated" ? Color.urgent : root.faint
+              color: root.pressure === "severe" || root.pressure === "elevated" ? Commons.Color.urgent : root.faint
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               font.bold: root.pressure === "severe"
@@ -243,7 +244,7 @@ Panel {
             visible: text !== ""
             text: root.actionMessage !== "" ? root.actionMessage
               : (root.statsError !== "" ? strings.t("panel.scanFailed", root.statsError) : "")
-            color: root.actionMessage !== "" && root.actionOk ? Color.accent : Color.urgent
+            color: root.actionMessage !== "" && root.actionOk ? Commons.Color.accent : Commons.Color.urgent
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             font.bold: true
@@ -274,8 +275,8 @@ Panel {
                 width: parent ? parent.width : 0
                 implicitHeight: alertRow.implicitHeight + Style.spacing.md
                 radius: Style.cornerRadius
-                color: Util.alpha(Color.urgent, 0.12)
-                border.color: Color.urgent
+                color: Util.alpha(Commons.Color.urgent, 0.12)
+                border.color: Commons.Color.urgent
                 border.width: 1
 
                 Item {
@@ -291,7 +292,7 @@ Panel {
                     id: alertIcon
                     textFormat: Text.PlainText
                     text: "󰀦"
-                    color: Color.urgent
+                    color: Commons.Color.urgent
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.title
                     anchors.left: parent.left
@@ -338,8 +339,8 @@ Panel {
                     anchors.verticalCenter: parent.verticalCenter
                     iconText: "󰆴"
                     tooltipText: strings.t("panel.terminatePid", "Terminate PID %1").arg(alertCard.modelData.pid)
-                    foreground: Color.urgent
-                    hoverColor: Color.urgent
+                    foreground: Commons.Color.urgent
+                    hoverColor: Commons.Color.urgent
                     fontFamily: root.fontFamily
                     onClicked: root.askKill(alertCard.modelData)
                   }
@@ -383,7 +384,7 @@ Panel {
                   id: catIcon
                   textFormat: Text.PlainText
                   text: catItem.modelData.icon
-                  color: Color.accent
+                  color: Commons.Color.accent
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.title
                   anchors.left: parent.left
@@ -461,7 +462,7 @@ Panel {
                 radius: Style.cornerRadius
                 hasCursor: procMouse.containsMouse
                 foreground: root.foreground
-                accent: Color.accent
+                accent: Commons.Color.accent
 
                 MouseArea {
                   id: procMouse
@@ -533,7 +534,7 @@ Panel {
                       iconText: "󰆴"
                       tooltipText: strings.t("panel.terminatePid", "Terminate PID %1").arg(procSurface.modelData.pid)
                       foreground: root.dim
-                      hoverColor: Color.urgent
+                      hoverColor: Commons.Color.urgent
                       fontFamily: root.fontFamily
                       onClicked: root.askKill(procSurface.modelData)
                     }
