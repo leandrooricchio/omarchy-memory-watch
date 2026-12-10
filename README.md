@@ -134,6 +134,13 @@ omarchy plugin validate .
 `PROC_ROOT=/some/fake/proc` points it at a fake `/proc`, which is what the
 tests do.
 
+## Contributing
+
+Found a bug or have an idea? [Open an issue](https://github.com/leandrooricchio/omarchy-memory-watch/issues/new/choose). To
+send a change, read [CONTRIBUTING.md](CONTRIBUTING.md) first: every change
+goes through a pull request. Report security problems
+[privately](https://github.com/leandrooricchio/omarchy-memory-watch/security/advisories/new).
+
 ## License
 
 MIT
